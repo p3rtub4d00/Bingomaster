@@ -72,7 +72,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         <div class="ad-info">
           <div class="ad-title-row"><div><span class="status-badge st-${escapeHtml(a.status)}">${escapeHtml(statusLabel[a.status]||a.status)}</span><h3>${escapeHtml(a.empresa)}</h3></div><strong>${escapeHtml(a.plano_nome||a.duracao_dias+' dias')}</strong></div>
           <div class="ad-meta"><span><b>Contato:</b> ${escapeHtml(a.responsavel||'--')}</span><span><b>WhatsApp:</b> ${escapeHtml(a.whatsapp||'--')}</span><span><b>Valor:</b> ${money(a.valor_pago)}</span><span><b>Impressões:</b> ${Number(a.impressoes||0)}</span><span><b>Início:</b> ${date(a.data_inicio)}</span><span><b>Fim:</b> ${date(a.data_fim)}</span></div>
-          <div class="ad-actions">
+          <div class="ad-actions"><button data-preview="${a._id}">Ver imagens</button>
             ${a.status==='pending_approval'?button('approve',a._id,'Aprovar','ok')+button('reject',a._id,'Rejeitar','danger'):''}
             ${a.status==='active'?button('pause',a._id,'Pausar',''):''}
             ${a.status==='paused'?button('resume',a._id,'Reativar','ok'):''}
@@ -83,6 +83,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       </article>`
     }).join('')||'<p class="empty-ads">Nenhum anúncio neste filtro.</p>';
 
+    adsList.querySelectorAll('[data-preview]').forEach(b=>b.onclick=()=>previewAd(b.dataset.preview));
     adsList.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>changeStatus(b.dataset.id,b.dataset.action));
     adsList.querySelectorAll('[data-extend]').forEach(b=>b.onclick=()=>extendAd(b.dataset.extend));
     adsList.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>deleteAd(b.dataset.delete));
@@ -99,6 +100,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     document.getElementById('kpi-impressions').textContent=ads.reduce((n,a)=>n+Number(a.impressoes||0),0).toLocaleString('pt-BR');
     renderAds();
   }
+  async function previewAd(id){try{const data=await api('/admin/ads/'+id+'/images');const dialog=document.createElement('dialog');const title=document.createElement('h2');title.textContent='Imagens do anúncio';dialog.append(title);let count=0;for(const item of data.images||[]){if(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(item.data||''))continue;const img=document.createElement('img');img.src=item.data;img.alt=item.nome||'Imagem do anúncio';img.style.cssText='display:block;max-width:100%;margin:15px auto;border-radius:10px';dialog.append(img);count++;}if(!count){const p=document.createElement('p');p.textContent='Sem imagens disponíveis.';dialog.append(p);}const close=document.createElement('button');close.textContent='Fechar';close.onclick=()=>dialog.close();dialog.append(close);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();}catch(e){alert(e.message);}}
   async function changeStatus(id,action){
     let reason='';
     if(action==='reject'){reason=prompt('Motivo da rejeição:','Material precisa ser ajustado.')||'Material não aprovado.'}
