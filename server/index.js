@@ -40,6 +40,7 @@ export function createApp({password,secret,origin,production=false}) {
  app.post('/api/license/renew',async(req,res)=>{
   const bingo=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');
   if(!bingo||!equalSecret(hash(String(req.body.key||'')),bingo.licenseHash))return res.status(401).json({error:'Licença inválida.'});
+  if(licenseState(bingo)==='active')return res.json({paid:true,dueDate:bingo.dueDate});
   res.json(await renewals.renew(bingo,req.body.email||bingo.billingEmail));
  });
  app.post('/api/billing/webhook',async(req,res)=>{try{await renewals.webhook(req.body?.data?.id||req.query['data.id']);res.sendStatus(200);}catch{res.sendStatus(503);}});
