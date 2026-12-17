@@ -1,0 +1,46 @@
+import express from 'express';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import {rateLimit} from 'express-rate-limit';
+import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {hash,inputBingo,licenseState,equalSecret} from './domain.js';
+import {parseDueDate} from './billing-dates.js';
+const schema=new mongoose.Schema({name:String,owner:String,phone:String,url:String,monthlyCents:Number,dueDate:Date,suspended:{type:Boolean,default:false},temporaryUnlockUntil:Date,lastSeenAt:Date,licenseHash:{type:String,select:false},deletedAt:Date},{timestamps:true});
+const Bingo=mongoose.model('Bingo',schema);
+const Audit=mongoose.model('Audit',new mongoose.Schema({action:String,bingoId:String,details:Object},{timestamps:true}));
+const Payment=mongoose.model('Payment',new mongoose.Schema({bingoId:String,amountCents:Number,reference:String,paidAt:Date},{timestamps:true}));
+export function createApp({password,secret,origin,production=false}) {
+ const app=express(); app.set('trust proxy',1);app.disable('x-powered-by');
+ app.use(helmet(),express.json({limit:'32kb'}),cookieParser());
+ app.use('/api',rateLimit({windowMs:60000,limit:180,standardHeaders:'draft-7',legacyHeaders:false}));
+ app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.path!='/license/check' && req.get('origin')!==origin)return res.status(403).json({error:'Origem não autorizada.'});next();});
+ const auth=(req,res,next)=>{try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}};
+ app.get('/health',(_,res)=>res.status(mongoose.connection.readyState===1?200:503).json({ok:mongoose.connection.readyState===1}));
+ app.post('/api/login',rateLimit({windowMs:900000,limit:10}), (req,res)=>{if(!equalSecret(req.body.password,password))return res.status(401).json({error:'Senha inválida.'});res.cookie('master',jwt.sign({role:'master'},secret,{expiresIn:'8h'}),{httpOnly:true,secure:production,sameSite:'strict',maxAge:28800000,path:'/'}).json({ok:true});});
+ app.post('/api/logout',(_,res)=>res.clearCookie('master',{path:'/'}).json({ok:true}));
+ app.get('/api/session',auth,(_,res)=>res.json({ok:true}));
+ app.post('/api/license/check',async(req,res)=>{const bingo=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');if(!bingo || !equalSecret(hash(String(req.body.key||'')),bingo.licenseHash))return res.status(401).json({error:'Licença inválida.'});bingo.lastSeenAt=new Date();await bingo.save();res.json({id:bingo.id,status:licenseState(bingo),dueDate:bingo.dueDate});});
+ app.use('/api/master',auth);
+ app.get('/api/master/bingos',async(_,res)=>{const rows=await Bingo.find({deletedAt:null}).sort({createdAt:-1}).lean();res.json(rows.map(b=>({...b,status:licenseState(b)})));});
+ const audit=(action,bingoId,details={})=>Audit.create({action,bingoId,details});
+ app.post('/api/master/bingos',async(req,res)=>{const data=inputBingo(req.body),key=crypto.randomBytes(32).toString('hex');const b=await Bingo.create({...data,licenseHash:hash(key)});await audit('create',b.id);res.status(201).json({id:b.id,licenseKey:key});});
+ app.patch('/api/master/bingos/:id',async(req,res)=>{const data=inputBingo(req.body);const b=await Bingo.findOneAndUpdate({_id:req.params.id,deletedAt:null},data,{new:true});if(!b)return res.status(404).json({error:'Bingo não encontrado.'});await audit('edit',b.id,data);res.json({ok:true});});
+ app.post('/api/master/bingos/:id/action',async(req,res)=>{const b=await Bingo.findOne({_id:req.params.id,deletedAt:null});if(!b)return res.status(404).json({error:'Bingo não encontrado.'});const action=req.body.action;let licenseKey;
+ switch(action){case 'suspend':b.suspended=true;break;case 'unlock':b.suspended=false;break;case 'temporary':b.suspended=false;b.temporaryUnlockUntil=new Date(Date.now()+86400000);break;case 'dueDate':b.dueDate=parseDueDate(req.body.dueDate);b.temporaryUnlockUntil=null;break;case 'rotate':licenseKey=crypto.randomBytes(32).toString('hex');b.licenseHash=hash(licenseKey);break;case 'archive':b.deletedAt=new Date();break;default:return res.status(400).json({error:'Ação inválida.'});}
+ await b.save();await audit(action,b.id,{dueDate:b.dueDate});res.json({ok:true,...(licenseKey?{licenseKey}:{})});});
+ app.post('/api/master/bingos/:id/payments',async(req,res)=>{if(!await Bingo.exists({_id:req.params.id,deletedAt:null}))return res.status(404).json({error:'Bingo não encontrado.'});const amountCents=Number(req.body.amountCents);if(!Number.isSafeInteger(amountCents)||amountCents<=0)return res.status(400).json({error:'Valor inválido.'});const payment=await Payment.create({bingoId:req.params.id,amountCents,reference:String(req.body.reference||'').slice(0,200),paidAt:new Date()});await audit('payment',req.params.id,{paymentId:payment.id,amountCents});res.status(201).json(payment);});
+ app.get('/api/master/payments',async(_,res)=>res.json(await Payment.find().sort({createdAt:-1}).limit(200).lean()));
+ app.get('/api/master/audit',async(_,res)=>res.json(await Audit.find().sort({createdAt:-1}).limit(200).lean()));
+ app.use(express.static(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public')));
+ app.use((err,req,res,next)=>{console.error('Request failed:',err.name);res.status(['ValidationError','CastError'].includes(err.name)||err.statusCode===400||err.message?.includes('válid')?400:500).json({error:err.statusCode===400?err.message:'Não foi possível concluir. Confira os dados e tente novamente.'});});
+ return app;
+}
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ const {MASTER_PASSWORD,JWT_SECRET,MONGODB_URI,APP_URL,NODE_ENV}=process.env;
+ if(!MASTER_PASSWORD||MASTER_PASSWORD.length<12||!JWT_SECRET||JWT_SECRET.length<32||!MONGODB_URI||!APP_URL)throw Error('Configure MASTER_PASSWORD (12+), JWT_SECRET (32+), MONGODB_URI e APP_URL.');
+ await mongoose.connect(MONGODB_URI);createApp({password:MASTER_PASSWORD,secret:JWT_SECRET,origin:new URL(APP_URL).origin,production:NODE_ENV==='production'}).listen(process.env.PORT||3000);
+}

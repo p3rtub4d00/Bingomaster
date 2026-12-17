@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: bingomaster
+    runtime: node
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: MASTER_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
