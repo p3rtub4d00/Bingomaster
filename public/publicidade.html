@@ -1,10 +1,10 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Publicidade | Bingo Master</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/publicidade.css"><script src="/publicidade.js" defer></script><meta name="theme-color" content="#092234"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><script src="/shell.js" defer></script></head><body><aside id="sidebar"><a class="brand" href="/"><img src="/icon-192.png" alt=""><span>BINGO<strong>MASTER</strong><small>GESTÃO DA REDE</small></span></a><div class="nav-caption">ESPAÇO DE TRABALHO</div><nav><a href="/" data-view="bingos"><span>▦</span> Bingos e licenças</a><a href="/publicidade.html"><span>◈</span> Publicidade</a><a href="/#payments" data-view="payments"><span>↗</span> Recebimentos</a><a href="/#audit" data-view="audit"><span>◷</span> Histórico de ações</a></nav><div class="sidebar-bottom"><p>Operação centralizada<br><small>BingoOn · plataforma de gestão</small></p><button id="ads-logout" class="secondary">Sair da conta ↗</button></div></aside><button class="menu-backdrop" aria-label="Fechar menu" hidden></button><div class="topbar"><button id="menu-toggle" class="secondary" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false">☰ Menu</button><span class="workspace">Central de operações <small> / Bingo Master</small></span><button id="install-app" class="secondary" hidden>Instalar aplicativo ↓</button><span class="profile">M</span></div><main class="ads-admin" id="admin-main" tabindex="-1">
     <header class="content-header ads-header">
-      <div><span class="ads-eyebrow">MONETIZAÇÃO</span><h1>Publicidade do Telão</h1><p>Planos, aprovação, prazos e anúncios cadastrados manualmente.</p></div>
+      <div><span class="ads-eyebrow">MONETIZAÇÃO</span><h1>Publicidade do Telão</h1><p>Cadastre uma vez e distribua os anúncios por toda a rede.</p></div>
       <a class="ads-public-link" id="public-link" href="#" rel="noopener" target="_blank"><i class="fa-solid fa-arrow-up-right-from-square"></i> Ver página Anuncie Aqui</a>
     </header>
 
-    <section class="card"><label>Instalação<select id="bingo-select"><option>Carregando bingos…</option></select></label><p id="ads-notice" role="status"></p></section>
+    <section class="card"><label>Área de publicidade<select id="bingo-select"><option>Carregando bingos…</option></select></label><p id="ads-notice" role="status"></p></section>
 <section class="ads-kpis" id="ads-kpis">
       <article><span>Ativos</span><strong id="kpi-active">0</strong></article>
       <article><span>Aguardando aprovação</span><strong id="kpi-pending">0</strong></article>
@@ -19,7 +19,7 @@
       </div>
       <div id="plans-admin-grid" class="plans-admin-grid"></div>
       <form id="plan-form" class="plan-form hidden">
-        <input type="hidden" id="plan-id">
+        <input type="hidden" id="plan-id"><label class="network-coverage">Onde este plano será exibido<select id="plan-targets" multiple size="5"></select><small>Marque Toda a rede ou selecione bingos específicos.</small></label>
         <label>Nome<input id="plan-name" required placeholder="Ex.: 30 dias"></label>
         <label>Dias<input id="plan-days" type="number" min="1" required></label>
         <label>Preço (R$)<input id="plan-price" type="number" min="0" step="0.01" required></label>
@@ -42,7 +42,7 @@
         <label>Segundos/exibição<input id="manual-seconds" type="number" min="3" max="60" value="10" required></label>
         <label class="manual-file">Imagem(ns)<input id="manual-images" type="file" accept="image/jpeg,image/png,image/webp" multiple required><small>Até 3 imagens, máximo 2,5 MB cada.</small></label>
         <button class="btn-comprar btn-destaque" type="submit">Cadastrar e ativar</button>
-      </form>
+      <label class="network-coverage">Distribuição<select id="manual-targets" multiple size="5"></select><small>Toda a rede inclui também novos bingos.</small></label></form>
     </section>
 
     <section class="card admin-section">

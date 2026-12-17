@@ -9,6 +9,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {hash,inputBingo,licenseState,equalSecret} from './domain.js';
 import {proxyAds,sealManagementKey} from './ads-proxy.js';
+import {registerNetworkAds} from './network-ads.js';
 import mpOAuth from './mercadopago-oauth.cjs';
 import {createRenewals} from './renewals.js';
 import {parseDueDate} from './billing-dates.js';
@@ -22,11 +23,18 @@ export function createApp({password,secret,origin,production=false}) {
  const app=express(); app.set('trust proxy',1);app.disable('x-powered-by');
  app.use(helmet(),cookieParser());
  app.use('/api/master/bingos/:id/ads',authEarly,express.json({limit:'12mb'}));
+ app.use('/api/master/ads',authEarly,express.json({limit:'12mb'}));
+ app.use('/api/ads',rateLimit({windowMs:60000,limit:60}),express.json({limit:'12mb'}));
  app.use(express.json({limit:'32kb'}));
  function authEarly(req,res,next){try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}}
  app.use('/api',rateLimit({windowMs:60000,limit:180,standardHeaders:'draft-7',legacyHeaders:false}));
- app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method) && !['/license/check','/license/renew','/billing/webhook'].includes(req.path) && req.get('origin')!==origin)return res.status(403).json({error:'Origem não autorizada.'});next();});
+ app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method) && !['/license/check','/license/renew','/license/ads','/license/ads/impression','/billing/webhook'].includes(req.path) && req.get('origin')!==origin)return res.status(403).json({error:'Origem não autorizada.'});next();});
  const auth=(req,res,next)=>{try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}};
+ const networkAds=registerNetworkAds({app,auth:(req,res,next)=>auth(req,res,()=>{if(req.method!=='GET')res.once('finish',()=>{if(res.statusCode<400)Audit.create({action:'network_ads_'+req.method.toLowerCase(),details:{path:req.path}}).catch(()=>{});});next();}),Bingo,gestor,origin});
+ async function licenseAuth(req,res,next){const b=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');if(!b||!equalSecret(hash(String(req.body.key||'')),b.licenseHash))return res.status(401).json({error:'Licença inválida.'});if(licenseState(b)!=='active')return res.status(403).json({error:'Instalação indisponível.'});req.bingo=b;next();}
+ app.post('/api/license/ads',licenseAuth,async(req,res)=>res.set('Cache-Control','no-store').json(await networkAds.feed(req.bingo.id)));
+ app.post('/api/license/ads/impression',licenseAuth,async(req,res)=>{await networkAds.impression(req.bingo.id,req.body.adId);res.json({success:true});});
+ app.get('/anuncie',(_,res)=>res.sendFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public/anuncie.html')));
  app.get('/health',(_,res)=>res.status(mongoose.connection.readyState===1?200:503).json({ok:mongoose.connection.readyState===1}));
  app.post('/api/login',rateLimit({windowMs:900000,limit:10}), (req,res)=>{if(!equalSecret(req.body.password,password))return res.status(401).json({error:'Senha inválida.'});res.cookie('master',jwt.sign({role:'master'},secret,{expiresIn:'8h'}),{httpOnly:true,secure:production,sameSite:'strict',maxAge:28800000,path:'/'}).json({ok:true});});
  app.post('/api/logout',(_,res)=>res.clearCookie('master',{path:'/'}).json({ok:true}));
@@ -43,7 +51,7 @@ export function createApp({password,secret,origin,production=false}) {
   if(licenseState(bingo)==='active')return res.json({paid:true,dueDate:bingo.dueDate});
   res.json(await renewals.renew(bingo,req.body.email||bingo.billingEmail));
  });
- app.post('/api/billing/webhook',async(req,res)=>{try{await renewals.webhook(req.body?.data?.id||req.query['data.id']);res.sendStatus(200);}catch{res.sendStatus(503);}});
+ app.post('/api/billing/webhook',async(req,res)=>{try{const id=req.body?.data?.id||req.query['data.id'];await Promise.all([renewals.webhook(id),networkAds.webhook(id)]);res.sendStatus(200);}catch{res.sendStatus(503);}});
  app.get('/api/oauth/mercadopago/callback',async(req,res)=>{
   res.set('Referrer-Policy','no-referrer');
   try{await gestor.concluir({state:req.query.state,code:req.query.code,sessionID:req.cookies.master_mp_nonce||'',cancelado:Boolean(req.query.error)});res.clearCookie('master_mp_nonce',{path:'/'}).redirect('/?mercadopago=conectado');}

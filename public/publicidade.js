@@ -2,7 +2,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   const plansGrid=document.getElementById('plans-admin-grid');
   const planForm=document.getElementById('plan-form');
   const adsList=document.getElementById('ads-list');
-  let plans=[],ads=[],filter='all',page=1,pages=1,selected;
+  let plans=[],ads=[],filter='all',page=1,pages=1,selected,networkBingos=[];
+  function coverageOptions(){return '<option value="all">Toda a rede (inclui novos bingos)</option>'+networkBingos.map(b=>'<option value="'+b._id+'">'+escapeHtml(b.name)+'</option>').join('');}
+  function coveragePayload(id){const values=[...document.getElementById(id).selectedOptions].map(o=>o.value);return{targetAll:values.includes('all'),targetIds:values.filter(v=>v!=='all')};}
   const selector=document.getElementById('bingo-select');
   const notice=document.getElementById('ads-notice');
 
@@ -13,7 +15,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   async function api(url,options={}){
     if(!selected)throw new Error('Selecione uma instalação.');
     const selection=selected._id;
-    url=url.replace('/admin/ads/','/api/master/bingos/'+selection+'/ads/');
+    url=url.replace('/admin/ads/',selection==='network'?'/api/master/ads/':'/api/master/bingos/'+selection+'/ads/');
     const r=await fetch(url,{headers:{'Accept':'application/json',...(options.headers||{})},...options});
     const d=await r.json().catch(()=>({}));
     if(r.status===401){location.href='/';throw new Error('Sessão expirada')}
@@ -44,6 +46,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     document.getElementById('plan-seconds').value=p?.segundos_exibicao||10;
     document.getElementById('plan-images').value=p?.max_imagens||1;
     document.getElementById('plan-active').checked=p?p.ativo!==false:true;
+    document.getElementById('plan-targets').innerHTML=coverageOptions();for(const o of document.getElementById('plan-targets').options)o.selected=p?p.targetAll!==false?o.value==='all':(p.targetIds||[]).includes(o.value):o.value==='all';
     planForm.classList.remove('hidden');
     planForm.scrollIntoView({behavior:'smooth',block:'center'});
   }
@@ -58,7 +61,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       preco:Number(document.getElementById('plan-price').value),
       segundosExibicao:Number(document.getElementById('plan-seconds').value),
       maxImagens:Number(document.getElementById('plan-images').value),
-      ativo:document.getElementById('plan-active').checked
+      ativo:document.getElementById('plan-active').checked,...coveragePayload('plan-targets')
     };
     try{await api('/admin/ads/plans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});planForm.classList.add('hidden');await loadPlans()}catch(err){alert(err.message)}
   };
@@ -72,17 +75,18 @@ document.addEventListener('DOMContentLoaded',()=>{
         <div class="ad-info">
           <div class="ad-title-row"><div><span class="status-badge st-${escapeHtml(a.status)}">${escapeHtml(statusLabel[a.status]||a.status)}</span><h3>${escapeHtml(a.empresa)}</h3></div><strong>${escapeHtml(a.plano_nome||a.duracao_dias+' dias')}</strong></div>
           <div class="ad-meta"><span><b>Contato:</b> ${escapeHtml(a.responsavel||'--')}</span><span><b>WhatsApp:</b> ${escapeHtml(a.whatsapp||'--')}</span><span><b>Valor:</b> ${money(a.valor_pago)}</span><span><b>Impressões:</b> ${Number(a.impressoes||0)}</span><span><b>Início:</b> ${date(a.data_inicio)}</span><span><b>Fim:</b> ${date(a.data_fim)}</span></div>
-          <div class="ad-actions"><button data-preview="${a._id}">Ver imagens</button>
+          ${selected?._id==='network'?'<p><b>Distribuição:</b> '+(a.targetAll!==false?'Toda a rede':(a.targetIds||[]).map(id=>escapeHtml(networkBingos.find(b=>b._id===id)?.name||id)).join(', '))+'</p>':''}<div class="ad-actions"><button data-preview="${a._id}">Ver imagens</button>
             ${a.status==='pending_approval'?button('approve',a._id,'Aprovar','ok')+button('reject',a._id,'Rejeitar','danger'):''}
             ${a.status==='active'?button('pause',a._id,'Pausar',''):''}
             ${a.status==='paused'?button('resume',a._id,'Reativar','ok'):''}
             ${['active','paused','expired'].includes(a.status)?`<button data-extend="${a._id}">+ dias</button>`:''}
-            <button data-delete="${a._id}" class="danger">Excluir</button>
+            ${selected?._id==='network'?`<button data-targets="${a._id}">Distribuição</button>`:''}<button data-delete="${a._id}" class="danger">Excluir</button>
           </div>
         </div>
       </article>`
     }).join('')||'<p class="empty-ads">Nenhum anúncio neste filtro.</p>';
 
+    adsList.querySelectorAll('[data-targets]').forEach(b=>b.onclick=()=>editTargets(b.dataset.targets));
     adsList.querySelectorAll('[data-preview]').forEach(b=>b.onclick=()=>previewAd(b.dataset.preview));
     adsList.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>changeStatus(b.dataset.id,b.dataset.action));
     adsList.querySelectorAll('[data-extend]').forEach(b=>b.onclick=()=>extendAd(b.dataset.extend));
@@ -132,7 +136,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         whatsapp:document.getElementById('manual-whatsapp').value,
         dias:Number(document.getElementById('manual-days').value),
         segundosExibicao:Number(document.getElementById('manual-seconds').value),
-        images
+        images,...coveragePayload('manual-targets')
       })});
       e.target.reset();document.getElementById('manual-days').value=30;document.getElementById('manual-seconds').value=10;await loadAds();alert('Anúncio cadastrado e ativado.');
     }catch(err){alert(err.message)}
@@ -141,7 +145,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   document.getElementById('ads-prev').onclick=()=>{if(page>1){page--;loadAds().catch(e=>notice.textContent=e.message);}};
   document.getElementById('ads-next').onclick=()=>{if(page<pages){page++;loadAds().catch(e=>notice.textContent=e.message);}};
   document.getElementById('ads-logout').onclick=async()=>{await fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});location.href='/';};
-  async function choose(bingo){selected=bingo;page=1;plans=[];ads=[];planForm.classList.add('hidden');document.getElementById('manual-form').reset();notice.textContent='Carregando publicidade…';const link=document.getElementById('public-link');try{const url=new URL('/anuncie',bingo.url);if(url.protocol!=='https:')throw Error();link.href=url.href;await Promise.all([loadPlans(),loadAds()]);notice.textContent='Gestão exclusiva do Master. O anunciante envia material e paga na página pública da instalação.';}catch(e){notice.textContent=e.message;}}
-  async function boot(){try{const r=await fetch('/api/master/bingos',{headers:{Accept:'application/json'}});if(r.status===401){location.href='/';return;}if(!r.ok)throw Error('Não foi possível carregar os bingos.');const rows=await r.json();selector.innerHTML=rows.map(b=>'<option value="'+escapeHtml(b._id)+'">'+escapeHtml(b.name)+'</option>').join('');if(!rows.length){notice.textContent='Cadastre um bingo para gerenciar sua publicidade.';return;}const initial=rows.find(b=>b._id===new URLSearchParams(location.search).get('bingo'))||rows[0];selector.value=initial._id;selector.onchange=()=>choose(rows.find(b=>b._id===selector.value));await choose(initial);}catch(e){notice.textContent=e.message;}}
+  async function editTargets(id){const ad=ads.find(a=>a._id===id);if(!ad)return;const dialog=document.createElement('dialog'),form=document.createElement('form');form.innerHTML='<h2>Distribuição do anúncio</h2><p>Selecione toda a rede ou marque os bingos desejados.</p><label>Bingos<select id="edit-ad-targets" multiple size="6">'+coverageOptions()+'</select></label><footer><button type="button" id="cancel-targets">Cancelar</button><button>Salvar distribuição</button></footer>';dialog.append(form);document.body.append(dialog);for(const o of form.querySelector('select').options)o.selected=ad.targetAll!==false?o.value==='all':(ad.targetIds||[]).includes(o.value);form.querySelector('#cancel-targets').onclick=()=>dialog.close();form.onsubmit=async e=>{e.preventDefault();try{await api('/admin/ads/'+id+'/targets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(coveragePayload('edit-ad-targets'))});dialog.close();await loadAds();}catch(e){alert(e.message);}};dialog.onclose=()=>dialog.remove();dialog.showModal();}
+  async function choose(bingo){selected=bingo;page=1;plans=[];ads=[];planForm.classList.add('hidden');document.getElementById('manual-form').reset();document.getElementById('manual-targets').innerHTML=coverageOptions();document.getElementById('manual-targets').value='all';for(const e of document.querySelectorAll('.network-coverage'))e.hidden=bingo._id!=='network';notice.textContent='Carregando publicidade…';const link=document.getElementById('public-link');try{link.href=bingo._id==='network'?'/anuncie':new URL('/anuncie.html?legacy=1',bingo.url).href;await Promise.all([loadPlans(),loadAds()]);notice.textContent=bingo._id==='network'?'Publicidade central: uma configuração distribui para toda a rede ou para os bingos selecionados.':'Anúncios anteriores desta instalação. Para novas campanhas use Publicidade da rede.';}catch(e){notice.textContent=e.message;}}
+  async function boot(){try{const r=await fetch('/api/master/bingos',{headers:{Accept:'application/json'}});if(r.status===401){location.href='/';return;}if(!r.ok)throw new Error('Não foi possível carregar os bingos.');networkBingos=await r.json();const rows=[{_id:'network',name:'Publicidade da rede — todos os bingos'},...networkBingos];selector.innerHTML=rows.map(b=>'<option value="'+escapeHtml(b._id)+'">'+escapeHtml(b.name)+'</option>').join('');selector.value='network';selector.onchange=()=>choose(rows.find(b=>b._id===selector.value));await choose(rows[0]);}catch(e){notice.textContent=e.message;}}
   boot();
 });
