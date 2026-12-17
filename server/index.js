@@ -9,26 +9,49 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {hash,inputBingo,licenseState,equalSecret} from './domain.js';
 import {proxyAds,sealManagementKey} from './ads-proxy.js';
+import mpOAuth from './mercadopago-oauth.cjs';
+import {createRenewals} from './renewals.js';
 import {parseDueDate} from './billing-dates.js';
-const schema=new mongoose.Schema({name:String,owner:String,phone:String,url:String,monthlyCents:Number,dueDate:Date,suspended:{type:Boolean,default:false},demoMode:{type:Boolean,default:false},temporaryUnlockUntil:Date,lastSeenAt:Date,licenseHash:{type:String,select:false},managementKey:{type:String,select:false},deletedAt:Date},{timestamps:true});
+const schema=new mongoose.Schema({name:String,owner:String,phone:String,billingEmail:String,url:String,monthlyCents:Number,dueDate:Date,suspended:{type:Boolean,default:false},demoMode:{type:Boolean,default:false},temporaryUnlockUntil:Date,lastSeenAt:Date,licenseHash:{type:String,select:false},managementKey:{type:String,select:false},deletedAt:Date},{timestamps:true});
 const Bingo=mongoose.model('Bingo',schema);
 const Audit=mongoose.model('Audit',new mongoose.Schema({action:String,bingoId:String,details:Object},{timestamps:true}));
 const Payment=mongoose.model('Payment',new mongoose.Schema({bingoId:String,amountCents:Number,reference:String,paidAt:Date},{timestamps:true}));
 export function createApp({password,secret,origin,production=false}) {
+ const gestor=mpOAuth.criarGestorMercadoPago({...mpOAuth.criarModelos(mongoose),env:{...process.env,BASE_URL:origin}});
+ const renewals=createRenewals({Bingo,Payment,Audit,gestor,origin});
  const app=express(); app.set('trust proxy',1);app.disable('x-powered-by');
  app.use(helmet(),cookieParser());
  app.use('/api/master/bingos/:id/ads',authEarly,express.json({limit:'12mb'}));
  app.use(express.json({limit:'32kb'}));
  function authEarly(req,res,next){try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}}
  app.use('/api',rateLimit({windowMs:60000,limit:180,standardHeaders:'draft-7',legacyHeaders:false}));
- app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.path!='/license/check' && req.get('origin')!==origin)return res.status(403).json({error:'Origem não autorizada.'});next();});
+ app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method) && !['/license/check','/license/renew','/billing/webhook'].includes(req.path) && req.get('origin')!==origin)return res.status(403).json({error:'Origem não autorizada.'});next();});
  const auth=(req,res,next)=>{try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}};
  app.get('/health',(_,res)=>res.status(mongoose.connection.readyState===1?200:503).json({ok:mongoose.connection.readyState===1}));
  app.post('/api/login',rateLimit({windowMs:900000,limit:10}), (req,res)=>{if(!equalSecret(req.body.password,password))return res.status(401).json({error:'Senha inválida.'});res.cookie('master',jwt.sign({role:'master'},secret,{expiresIn:'8h'}),{httpOnly:true,secure:production,sameSite:'strict',maxAge:28800000,path:'/'}).json({ok:true});});
  app.post('/api/logout',(_,res)=>res.clearCookie('master',{path:'/'}).json({ok:true}));
  app.get('/api/session',auth,(_,res)=>res.json({ok:true}));
- app.post('/api/license/check',async(req,res)=>{const bingo=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');if(!bingo || !equalSecret(hash(String(req.body.key||'')),bingo.licenseHash))return res.status(401).json({error:'Licença inválida.'});bingo.lastSeenAt=new Date();await bingo.save();res.json({id:bingo.id,status:licenseState(bingo),dueDate:bingo.dueDate,demoMode:bingo.demoMode===true});});
+ app.post('/api/license/check',async(req,res)=>{
+  const b=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');
+  if(!b||!equalSecret(hash(String(req.body.key||'')),b.licenseHash))return res.status(401).json({error:'Licença inválida.'});
+  await renewals.check(b.id).catch(()=>{});await Bingo.updateOne({_id:b.id},{$set:{lastSeenAt:new Date()}});
+  const current=await Bingo.findById(b.id);res.json({id:current.id,status:licenseState(current),dueDate:current.dueDate,demoMode:current.demoMode===true});
+ });
+ app.post('/api/license/renew',async(req,res)=>{
+  const bingo=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');
+  if(!bingo||!equalSecret(hash(String(req.body.key||'')),bingo.licenseHash))return res.status(401).json({error:'Licença inválida.'});
+  res.json(await renewals.renew(bingo,req.body.email||bingo.billingEmail));
+ });
+ app.post('/api/billing/webhook',async(req,res)=>{try{await renewals.webhook(req.body?.data?.id||req.query['data.id']);res.sendStatus(200);}catch{res.sendStatus(503);}});
+ app.get('/api/oauth/mercadopago/callback',async(req,res)=>{
+  res.set('Referrer-Policy','no-referrer');
+  try{await gestor.concluir({state:req.query.state,code:req.query.code,sessionID:req.cookies.master_mp_nonce||'',cancelado:Boolean(req.query.error)});res.clearCookie('master_mp_nonce',{path:'/'}).redirect('/?mercadopago=conectado');}
+  catch{res.redirect('/?mercadopago=erro');}
+ });
  app.use('/api/master',auth);
+ app.get('/api/master/mercadopago',async(_,res)=>res.json(await gestor.status()));
+ app.post('/api/master/mercadopago/connect',async(req,res)=>{const nonce=crypto.randomBytes(32).toString('hex');const url=await gestor.iniciar(nonce);res.cookie('master_mp_nonce',nonce,{httpOnly:true,secure:production,sameSite:'lax',maxAge:600000,path:'/'}).json({url});});
+ app.post('/api/master/mercadopago/disconnect',async(_,res)=>{await gestor.desconectar();res.json({ok:true});});
  app.get('/api/master/bingos',async(_,res)=>{const rows=await Bingo.find({deletedAt:null}).sort({createdAt:-1}).lean();res.json(rows.map(b=>({...b,status:licenseState(b)})));});
  const audit=(action,bingoId,details={})=>Audit.create({action,bingoId,details});
  app.post('/api/master/bingos',async(req,res)=>{const data=inputBingo(req.body),key=crypto.randomBytes(32).toString('hex');const b=await Bingo.create({...data,licenseHash:hash(key),managementKey:sealManagementKey(key,secret)});await audit('create',b.id);res.status(201).json({id:b.id,licenseKey:key});});
@@ -56,7 +79,7 @@ export function createApp({password,secret,origin,production=false}) {
  app.get('/api/master/payments',async(_,res)=>res.json(await Payment.find().sort({createdAt:-1}).limit(200).lean()));
  app.get('/api/master/audit',async(_,res)=>res.json(await Audit.find().sort({createdAt:-1}).limit(200).lean()));
  app.use(express.static(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public')));
- app.use((err,req,res,next)=>{console.error('Request failed:',err.name);res.status(['ValidationError','CastError'].includes(err.name)||err.statusCode===400||err.message?.includes('válid')?400:500).json({error:err.statusCode===400?err.message:'Não foi possível concluir. Confira os dados e tente novamente.'});});
+ app.use((err,req,res,next)=>{console.error('Request failed:',err.name);if(err.statusCode||err.status)return res.status(err.statusCode||err.status).json({error:err.message});res.status(['ValidationError','CastError'].includes(err.name)||err.statusCode===400||err.message?.includes('válid')?400:500).json({error:err.statusCode===400?err.message:'Não foi possível concluir. Confira os dados e tente novamente.'});});
  return app;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){

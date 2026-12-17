@@ -13,6 +13,7 @@ export function inputBingo(body) {
  if(!Number.isSafeInteger(monthlyCents)||monthlyCents<0) throw new Error('Mensalidade inválida.');
  const url=String(body.url||'').trim();
  if(url && new URL(url).protocol!=='https:') throw new Error('Use uma URL HTTPS.');
- return {name,owner,phone:String(body.phone||'').slice(0,30),url,monthlyCents,dueDate:parseDueDate(body.dueDate)};
+ const billingEmail=String(body.billingEmail||'').trim();if(billingEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail))throw new Error('E-mail inválido.');
+ return {name,owner,billingEmail,phone:String(body.phone||'').slice(0,30),url,monthlyCents,dueDate:parseDueDate(body.dueDate)};
 }
 export function equalSecret(a,b){const x=Buffer.from(hash(String(a))),y=Buffer.from(hash(String(b)));return crypto.timingSafeEqual(x,y);}
