@@ -6,18 +6,20 @@ const id='ORD01HRYFWNYRE1MR1E60MW3X0T2P';
 for(const mode of ['orders','payments']){
  test(mode+': emits one renewal, preserves invoice on retries and stays suspended until approval',async()=>{
   const Invoice=mongoose.models.MasterRenewal;
-  const original={findOne:Invoice.findOne,create:Invoice.create};
+  const original={findOne:Invoice.findOne,create:Invoice.create,findOneAndUpdate:Invoice.findOneAndUpdate,findById:Invoice.findById};
   let invoice=null,creates=0;
   const posts=[],bingoWrites=[];
   const expiresAt=new Date(Date.now()+30*60000).toISOString();
   const bingo={id:'bingo',name:'Bingo Teste',monthlyCents:4990,suspended:true,dueDate:new Date('2026-12-19')};
   Invoice.findOne=async()=>invoice;
   Invoice.create=async data=>{creates++;invoice={...data,_id:'invoice-1',save:async()=>{}};return invoice;};
+  Invoice.findOneAndUpdate=async(q,u)=>{Object.assign(invoice,u.$set);return invoice;};
+  Invoice.findById=async()=>invoice;
   function response(){
    return mode==='orders'?{id,type:'online',user_id:'55',country_code:'BRA',external_reference:'invoice-1',
     status:'action_required',status_detail:'waiting_transfer',total_amount:'49.90',
     transactions:{payments:[{id:'PAY123',amount:'49.90',status:'action_required',status_detail:'waiting_transfer',date_of_expiration:expiresAt,payment_method:{id:'pix',type:'bank_transfer',qr_code:'pix-copy',qr_code_base64:'image'}}]}}:
-    {id:'123',status:'pending',external_reference:'invoice-1',point_of_interaction:{transaction_data:{qr_code:'pix-copy',qr_code_base64:'image'}}};
+    {id:'123',status:'pending',transaction_amount:49.9,external_reference:'invoice-1',point_of_interaction:{transaction_data:{qr_code:'pix-copy',qr_code_base64:'image'}}};
   }
   const renewals=createRenewals({
    Bingo:{updateOne:async(q,u)=>bingoWrites.push(u)},Payment:{},Audit:{},
@@ -52,7 +54,7 @@ for(const mode of ['orders','payments']){
     assert.equal(posts[0].body.expiration_time,undefined);
    }
    assert.deepEqual(bingoWrites,[{$set:{billingEmail:'person@example.com'}}]);
-  }finally{Invoice.findOne=original.findOne;Invoice.create=original.create;}
+  }finally{Invoice.findOne=original.findOne;Invoice.create=original.create;Invoice.findOneAndUpdate=original.findOneAndUpdate;Invoice.findById=original.findById;}
  });
 }
 

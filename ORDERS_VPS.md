@@ -99,7 +99,7 @@ Referências oficiais:
 ## Resultado dos testes desta entrega
 
 - BingoOn: 59 testes direcionados de Pix/OAuth/assinatura/valor/duplicidade passaram.
-- Master: 53 testes passaram, incluindo a suíte completa e os novos testes de Orders.
+- Master: 62 testes passaram, incluindo a suíte completa e os novos testes de Orders.
 - A suíte completa do BingoOn mantém 32 falhas também reproduzidas no código original;
   a comparação dos nomes das falhas não encontrou regressões introduzidas por esta migração.
 - Não houve teste com a conta Mercado Pago real do proprietário nem aplicação na VPS.
@@ -114,3 +114,22 @@ da order automática. O mesmo registro é reutilizado nas tentativas; somente pa
 e suspensão. Rejeições da API mostram HTTP e códigos de máquina filtrados, sem imprimir corpo da resposta,
 credenciais ou dados do pagador. Os testes exercitam a emissão Orders/Payments e tentativas repetidas.
 Ainda é necessário confirmar a emissão real na VPS com as credenciais do Master.
+
+## Recuperação de conflito de idempotência
+
+Antes de reemitir uma fatura existente que ainda não possui paymentId local, Orders é consultado na conta original
+pela referência da fatura e pela janela de criação. Um único resultado é lido novamente por ID e comparado
+com referência e valor locais; ele é recuperado sem outro POST. Cobranças já aprovadas passam pela mesma
+transação de renovação e não acrescentam outro mês na repetição. Resultados divergentes, múltiplos ou
+falha na consulta interrompem a emissão. Faturas sem ID com mais de 30 dias exigem conciliação manual.
+
+Sem cobrança encontrada, o corpo e uma chave de requisição aleatória são persistidos atomicamente na fatura
+antes da emissão. Um conflito 409 ou falha de rede não troca essa chave automaticamente. Na migração,
+faturas antigas sem esses campos recebem uma chave nova apenas depois da busca vazia no provedor.
+Correções do formulário após uma recusa definitiva HTTP 400 só preparam outra chave se a consulta não
+encontrou cobrança e o corpo mudou; a troca usa comparação da chave anterior no MongoDB.
+
+Não é necessário alterar .env. A suíte completa do Master passou com 62 testes; a confirmação real na VPS
+ainda deve ser feita com as credenciais do proprietário.
+
+Referência: https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-api/search-order/get

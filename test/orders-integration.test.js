@@ -65,3 +65,24 @@ test('Master webhook validates signature before DB reads and accepts the singula
  }
 });
 
+
+test('an already paid remote renewal missing its local ID is recovered once without another POST',async()=>{
+ const Invoice=mongoose.models.MasterRenewal;
+ const originals={findOne:Invoice.findOne,findById:Invoice.findById,startSession:mongoose.startSession};
+ const invoice={_id:'invoice',bingoId:'bingo',openKey:'bingo',accountId:'55',amountCents:4990,createdAt:new Date(),expiresAt:new Date(Date.now()+1800000),save:async()=>{}};
+ const bingo={id:'bingo',name:'Teste',monthlyCents:4990,suspended:true,dueDate:new Date('2099-12-31T12:00:00Z'),save:async()=>{}};
+ let payments=0;
+ Invoice.findOne=async()=>invoice;
+ Invoice.findById=()=>({session:async()=>invoice,then:resolve=>Promise.resolve(invoice).then(resolve)});
+ mongoose.startSession=async()=>({withTransaction:async fn=>fn(),endSession:async()=>{}});
+ const account={contaId:'55',userId:'55',accessToken:'private',live:true};
+ try{
+ const renewals=createRenewals({Bingo:{findOne:()=>({session:async()=>bingo})},Payment:{create:async()=>{payments++;}},Audit:{create:async()=>{}},gestor:{paraPagamento:async()=>account},origin:'https://master.test',env:{MERCADOPAGO_API:'orders'},fetchImpl:async(url,options)=>{
+  assert.notEqual(options.method,'POST');
+  return{ok:true,json:async()=>url.endsWith('/users/me')?{id:55,site_id:'MLB',tags:[]}:url.includes('/v1/orders?')?{data:[{id,external_reference:'invoice'}],paging:{total:'1'}}:order()};
+ }});
+ const paid=await renewals.renew(bingo,'person@example.com');assert.equal(paid.paid,true);assert.equal(invoice.paymentId,id);
+ const repeated=await renewals.renew(bingo,'person@example.com');assert.equal(repeated.paid,true);assert.equal(payments,1);
+ assert.equal(bingo.suspended,false);assert.equal(bingo.dueDate.toISOString(),'2100-01-31T12:00:00.000Z');
+ }finally{Invoice.findOne=originals.findOne;Invoice.findById=originals.findById;mongoose.startSession=originals.startSession;}
+});

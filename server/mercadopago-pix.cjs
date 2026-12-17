@@ -84,14 +84,14 @@ function createPixClient({context,fetchImpl=globalThis.fetch,env=process.env}){
   return normalize(order,a,production());
  }
  return {
-  async create({body}){
+  async create({body,idempotencyKey}){
    if(env.MERCADOPAGO_API!=='orders'){
     if(env.MERCADOPAGO_API&&env.MERCADOPAGO_API!=='payments')throw fail('MERCADOPAGO_API inválida.');
     return call('/v1/payments',body,createHash('sha256').update(String(body.external_reference||randomUUID())).digest('hex'));
    }
    if(!production())throw fail('Confirme as credenciais de produção para Orders.');
    const a=await account(),payload=orderBody(body);
-   const key=createHash('sha256').update(payload.external_reference).digest('hex');
+   const key=createHash('sha256').update(idempotencyKey||payload.external_reference).digest('hex');
    let order=await call('/v1/orders',payload,key);
    if(!isOrder(order.id))throw fail('Mercado Pago não retornou o ID da order.');
    const createdId=order.id;
@@ -108,6 +108,22 @@ function createPixClient({context,fetchImpl=globalThis.fetch,env=process.env}){
     error.orderId=createdId;throw error;
    }
    result.status='pending';return result;
+  },
+  async findByReference({reference,from}){
+   if(!production())throw fail('Confirme as credenciais de produção para Orders.');
+   if(!/^[A-Za-z0-9_-]{1,64}$/.test(String(reference)))throw fail('Referência de recuperação inválida.');
+   const begin=new Date(from),end=new Date();
+   if(!Number.isFinite(begin.getTime())||begin>end||end-begin>30*86400000)throw fail('A emissão antiga precisa de conciliação antes de emitir outro Pix.');
+   await account();
+   const query=new URLSearchParams({external_reference:String(reference),begin_date:begin.toISOString(),end_date:end.toISOString(),type:'online',page:'1',page_size:'100'});
+   const result=await call('/v1/orders?'+query);
+   if(!Array.isArray(result.data)||result.data.length>1||Number(result.paging?.total)>1)throw fail('Não foi possível identificar uma única cobrança anterior. Confira no Mercado Pago.');
+   if(!result.data.length)return null;
+   const row=result.data[0];
+   if(!isOrder(row.id)||row.external_reference!==String(reference))throw fail('Cobrança encontrada com referência divergente.');
+   const payment=await readOrder(row.id);
+   if(payment.external_reference!==String(reference))throw fail('Referência da cobrança consultada divergente.');
+   return payment;
   },
   async get({id}){
    if(!validId(id))throw fail('Identificador de pagamento inválido.');
