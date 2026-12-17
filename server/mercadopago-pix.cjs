@@ -16,7 +16,11 @@ function orderBody(body,now=Date.now()){
  if(!/^[A-Za-z0-9_-]{1,64}$/.test(reference))throw fail('Referência externa Orders inválida.');
  const amount=(cents(body.transaction_amount)/100).toFixed(2);
  const payment={amount,payment_method:{id:'pix',type:'bank_transfer'}};
- if(body.date_of_expiration){
+ if(body.expiration_time){
+  const duration=/^PT([1-9]\d*)M$/.exec(body.expiration_time);
+  if(!duration||Number(duration[1])<30||Number(duration[1])>43200)throw fail('Duração do Pix Orders inválida.');
+  payment.expiration_time=body.expiration_time;
+ }else if(body.date_of_expiration){
   const seconds=Math.ceil((new Date(body.date_of_expiration).getTime()-now)/1000);
   if(!Number.isFinite(seconds)||seconds<=0||seconds>2592000)throw fail('Data de validade do Pix Orders inválida.');
   // Absolute expiry stays byte-for-byte identical on idempotent retries.
@@ -54,7 +58,13 @@ function createPixClient({context,fetchImpl=globalThis.fetch,env=process.env}){
    method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(10000),
    headers:{Authorization:'Bearer '+context.accessToken,'Content-Type':'application/json',...(key?{'X-Idempotency-Key':key}:{})},
    ...(body?{body:JSON.stringify(body)}:{})});
-  if(!response.ok)throw fail('Mercado Pago indisponível (HTTP '+response.status+').');
+  if(!response.ok){
+   let detail;try{detail=await response.json();}catch{}
+   const entries=[detail?.error,...(Array.isArray(detail?.errors)?detail.errors.map(x=>x?.code):[]),...(Array.isArray(detail?.cause)?detail.cause.map(x=>x?.code):[])];
+   const codes=[...new Set(entries.filter(x=>(typeof x==='string'||typeof x==='number')&&/^[a-zA-Z0-9_.-]{1,80}$/.test(String(x))).map(String))].slice(0,5);
+   const error=fail('Mercado Pago recusou a solicitação (HTTP '+response.status+(codes.length?'; '+codes.join(', '):'')+').');
+   error.mpHttpStatus=response.status;error.mpCodes=codes;throw error;
+  }
   return response.json();
  }
  let identity;

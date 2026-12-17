@@ -10,9 +10,9 @@ export function validApproval(payment,invoice,account){
 }
 const Invoice=mongoose.models.MasterRenewal||mongoose.model('MasterRenewal',new mongoose.Schema({bingoId:String,openKey:{type:String,index:{unique:true,partialFilterExpression:{openKey:{$type:'string'}}}},amountCents:Number,accountId:String,paymentId:{type:String,index:true},qr:String,qrImage:String,expiresAt:Date,appliedAt:Date,dueDate:Date},{timestamps:true}));
 const failure=(message,statusCode=503)=>Object.assign(new Error(message),{statusCode});
-export function createRenewals({Bingo,Payment,Audit,gestor,origin,fetchImpl=globalThis.fetch}){
+export function createRenewals({Bingo,Payment,Audit,gestor,origin,fetchImpl=globalThis.fetch,env=process.env}){
  const busy=new Map(),checking=new Map();
- async function mp(account,path,body){const client=pix.createPixClient({context:account,fetchImpl});return body?client.create({body}):client.get({id:decodeURIComponent(path.slice(1))});}
+ async function mp(account,path,body){const client=pix.createPixClient({context:account,fetchImpl,env});return body?client.create({body}):client.get({id:decodeURIComponent(path.slice(1))});}
  async function reconcile(invoice){
   if(!invoice?.paymentId||invoice.appliedAt)return invoice;
   const account=await gestor.paraPagamento({mp_conta_id:invoice.accountId});
@@ -40,9 +40,11 @@ export function createRenewals({Bingo,Payment,Audit,gestor,origin,fetchImpl=glob
    if(invoice?.paymentId){invoice=await reconcile(invoice);if(invoice.appliedAt)return publicInvoice(invoice);if(invoice.expiresAt>new Date())return publicInvoice(invoice);await Invoice.updateOne({_id:invoice._id},{$unset:{openKey:1}});invoice=null;}
    const account=invoice?await gestor.paraPagamento({mp_conta_id:invoice.accountId}):await gestor.paraNovaCobranca();
    if(!invoice){try{invoice=await Invoice.create({bingoId:bingo.id,openKey:bingo.id,amountCents:bingo.monthlyCents,accountId:account.contaId,expiresAt:new Date(Date.now()+31*60000)});}catch(e){if(e.code===11000)throw failure('Já existe uma emissão em andamento. Tente novamente.',409);throw e;}}
-   const result=await mp(account,'',{transaction_amount:invoice.amountCents/100,description:'Mensalidade BingoOn — '+bingo.name,payment_method_id:'pix',external_reference:String(invoice._id),payer:{email},date_of_expiration:invoice.expiresAt.toISOString(),notification_url:origin+'/api/billing/webhook'},String(invoice._id));
+   const result=await mp(account,'',{transaction_amount:invoice.amountCents/100,description:'Mensalidade BingoOn — '+bingo.name,payment_method_id:'pix',external_reference:String(invoice._id),payer:{email},...(env.MERCADOPAGO_API==='orders'?{expiration_time:'PT30M'}:{date_of_expiration:invoice.expiresAt.toISOString()}),notification_url:origin+'/api/billing/webhook'},String(invoice._id));
    if(!result.id||!result.point_of_interaction?.transaction_data?.qr_code)throw failure('Mercado Pago não retornou o QR Code. Tente novamente.');
    await Bingo.updateOne({_id:bingo.id},{$set:{billingEmail:email}});
+   const providerExpiry=new Date(result.date_of_expiration);
+   if(env.MERCADOPAGO_API==='orders'&&Number.isFinite(providerExpiry.getTime())&&providerExpiry>new Date())invoice.expiresAt=providerExpiry;
    invoice.paymentId=String(result.id);invoice.qr=result.point_of_interaction.transaction_data.qr_code;invoice.qrImage=result.point_of_interaction.transaction_data.qr_code_base64;await invoice.save();
    return publicInvoice(invoice);
   })();busy.set(bingo.id,task);try{return await task;}finally{busy.delete(bingo.id);}

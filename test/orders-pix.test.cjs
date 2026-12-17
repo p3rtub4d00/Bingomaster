@@ -88,3 +88,27 @@ test('advertisement references use only allowed Orders characters while preservi
  assert.throws(()=>orderBody({...body,external_reference:'bad:reference'}));
  assert.throws(()=>orderBody({...body,external_reference:'a'.repeat(65)}));
 });
+
+test('renewal duration is nested in the Pix transaction and is stable on retries',()=>{
+ const b={...body,expiration_time:'PT30M',date_of_expiration:new Date(Date.now()-1000).toISOString()};
+ const a=orderBody(b),next=orderBody(b,Date.now()+60000);
+ assert.equal(a.transactions.payments[0].expiration_time,'PT30M');
+ assert.equal(a.transactions.payments[0].date_of_expiration,undefined);
+ assert.equal(a.expiration_time,undefined);assert.deepEqual(a,next);
+ for(const expiry of ['PT29M','PT43201M','invalid'])assert.throws(()=>orderBody({...body,expiration_time:expiry}));
+});
+
+test('provider rejection reports only status and safe machine codes',async()=>{
+ const client=createPixClient({context:{accessToken:'private-token'},env,fetchImpl:async url=>url.endsWith('/users/me')?{ok:true,json:async()=>account}:{ok:false,status:400,json:async()=>({error:'bad_request',errors:[{code:'unsupported_properties',message:'person@example.com private-token'}],cause:[{code:'validation_error',description:'sensitive'}],message:'sensitive response'})}});
+ await assert.rejects(client.create({body}),e=>{
+  assert.equal(e.mpHttpStatus,400);assert.deepEqual(e.mpCodes,['bad_request','unsupported_properties','validation_error']);
+  assert.match(e.message,/unsupported_properties/);
+  for(const value of ['person@example.com','private-token','sensitive'])assert.equal(e.message.includes(value),false);
+  return true;
+ });
+});
+
+test('a non-JSON provider error remains controlled without raw body exposure',async()=>{
+ const client=createPixClient({context:{accessToken:'private-token'},env,fetchImpl:async url=>url.endsWith('/users/me')?{ok:true,json:async()=>account}:{ok:false,status:502,json:async()=>{throw Error('private response');}}});
+ await assert.rejects(client.create({body}),e=>e.mpHttpStatus===502&&e.mpCodes.length===0&&!e.message.includes('private response'));
+});

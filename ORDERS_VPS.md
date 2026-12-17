@@ -75,8 +75,9 @@ Tokens OAuth históricos também podem precisar da aplicação antiga para renov
 Orders pode criar a transação de forma assíncrona. A integração consulta a mesma order por até cinco tentativas curtas.
 Se o QR ainda não existir, retorna erro sem liberar cartelas ou acesso; não inventa um QR.
 A referência mantém a mesma chave de idempotência quando a mesma cobrança é reenviada.
-A validade absoluta da mensalidade é preservada entre tentativas para não mudar o corpo da requisição.
-A mensalidade nova recebe 31 minutos, permitindo respeitar o mínimo de 30 minutos na emissão.
+A renovação Orders envia transactions.payments[0].expiration_time=PT30M, com corpo estável entre tentativas.
+A reserva local inicial de 31 minutos é substituída pelo vencimento retornado pelo provedor após emitir o Pix.
+O modo Payments conserva a data de validade absoluta do fluxo legado.
 A data de recebimento registrada para Orders usa last_updated_date da consulta de confirmação;
 não deve ser interpretada como um campo date_approved fornecido por Orders.
 
@@ -98,10 +99,18 @@ Referências oficiais:
 ## Resultado dos testes desta entrega
 
 - BingoOn: 59 testes direcionados de Pix/OAuth/assinatura/valor/duplicidade passaram.
-- Master: 48 testes passaram, incluindo a suíte completa e os novos testes de Orders.
+- Master: 53 testes passaram, incluindo a suíte completa e os novos testes de Orders.
 - A suíte completa do BingoOn mantém 32 falhas também reproduzidas no código original;
   a comparação dos nomes das falhas não encontrou regressões introduzidas por esta migração.
 - Não houve teste com a conta Mercado Pago real do proprietário nem aplicação na VPS.
 
 Referências de anúncios usam ad- no provedor, pois Orders não aceita dois-pontos.
 O adaptador converte para o formato interno ad: apenas ao validar os registros existentes.
+
+## Ajuste da emissão de renovação Orders
+
+A renovação utiliza a duração Pix documentada PT30M dentro da transação, sem enviar esse prazo no nível raiz
+da order automática. O mesmo registro é reutilizado nas tentativas; somente pagamento aprovado muda vencimento
+e suspensão. Rejeições da API mostram HTTP e códigos de máquina filtrados, sem imprimir corpo da resposta,
+credenciais ou dados do pagador. Os testes exercitam a emissão Orders/Payments e tentativas repetidas.
+Ainda é necessário confirmar a emissão real na VPS com as credenciais do Master.
