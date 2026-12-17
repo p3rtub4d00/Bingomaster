@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import {licenseState} from './domain.js';
 import crypto from 'node:crypto';
 export function validImageBytes(mime,b){return b.length>12&&((mime==='image/png'&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))||(mime==='image/jpeg'&&b[0]===255&&b[1]===216&&b[2]===255)||(mime==='image/webp'&&b.subarray(0,4).toString()==='RIFF'&&b.subarray(8,12).toString()==='WEBP'));}
 export function adTargetsBingo(ad,id){return ad.targetAll!==false||(ad.targetIds||[]).includes(String(id));}
@@ -17,6 +18,7 @@ const AdPlanSchema = new mongoose.Schema({
 const AdPlan = mongoose.models.MasterAdPlan || mongoose.model('MasterAdPlan', AdPlanSchema);
 
 const AdvertisementSchema = new mongoose.Schema({
+    materialRevision:String,
     targetAll: { type: Boolean, default: true }, targetIds: [String],
     upload_acesso_hash: { type: String, select: false },
     empresa: { type: String, required: true },
@@ -225,6 +227,7 @@ app.post('/api/ads/:id/upload', async (req, res) => {
         }
 
         const imagens = imagensRecebidas.map(sanitizeImagePayload);
+        anuncio.materialRevision=crypto.createHash('sha256').update(imagens.map(i=>i.data).join('')).digest('hex').slice(0,20);
         anuncio.imagens = imagens;
         anuncio.status = 'pending_approval';
         await anuncio.save();
@@ -386,10 +389,21 @@ app.delete('/api/master/ads/:id', auth, async (req, res) => {
 });
 
 
+ app.get('/api/master/ads/:id/share',auth,async(req,res)=>{
+  if(!mongoose.isValidObjectId(req.params.id))return res.status(400).json({success:false,message:'Anúncio inválido.'});
+  const ad=await Advertisement.findById(req.params.id).lean();if(!ad||ad.status!=='active'||new Date(ad.data_fim)<=new Date())return res.status(409).json({success:false,message:'A campanha precisa estar ativa para compartilhar.'});
+  const phone=String(ad.whatsapp||'').replace(/\D/g,'');const normalized=/^\d{10,11}$/.test(phone)?'55'+phone:/^55\d{10,11}$/.test(phone)?phone:null;
+  if(!normalized)return res.status(400).json({success:false,message:'WhatsApp não cadastrado ou inválido. Confira o contato do anunciante.'});
+  const rows=await Bingo.find({deletedAt:null}).select('dueDate suspended temporaryUnlockUntil').lean();
+  const count=rows.filter(b=>licenseState(b)==='active'&&adTargetsBingo(ad,b._id)).length;
+  const end=new Date(ad.data_fim).toLocaleDateString('pt-BR',{timeZone:'America/Porto_Velho'});
+  const message=`Olá! A campanha da ${ad.empresa} foi aprovada e está online na rede BingoOn.\n\nPeríodo contratado: ${ad.duracao_dias} dias.\nNo ar até: ${end}.\nDistribuição: disponível para exibição em ${count} bingo(s) habilitado(s).\n\nObrigado por anunciar com a gente!`;
+  res.json({success:true,url:'https://wa.me/'+normalized+'?text='+encodeURIComponent(message),message,bingoCount:count});
+ });
  app.post('/api/master/ads/:id/targets',auth,async(req,res)=>{const coverage=await scope(req.body);const ad=await Advertisement.findByIdAndUpdate(req.params.id,coverage,{new:true});if(!ad)return res.status(404).json({success:false});res.json({success:true});});
  app.get('/api/ads/media/:id/:index',async(req,res)=>{if(!mongoose.isValidObjectId(req.params.id)||!/^\d$/.test(req.params.index))return res.sendStatus(404);const ad=await Advertisement.findOne({_id:req.params.id,status:'active',data_inicio:{$lte:new Date()},data_fim:{$gt:new Date()}}).select('imagens').lean();const image=ad?.imagens?.[Number(req.params.index)];if(!image)return res.sendStatus(404);res.set('Cache-Control','no-store').type(image.mime).send(Buffer.from(image.data.split(',')[1],'base64'));});
  async function feed(bingoId){await expirarAnuncios();const ads=await Advertisement.find({status:'active',data_inicio:{$lte:new Date()},data_fim:{$gt:new Date()},'imagens.0':{$exists:true},$or:[{targetAll:{$ne:false}},{targetIds:bingoId}]}).select('empresa targetAll targetIds segundos_exibicao imagens.nome imagens.mime').sort({aprovado_em:-1}).limit(30).lean();return {success:true,portal:origin+'/anuncie',ads:ads.filter(a=>adTargetsBingo(a,bingoId)).map(a=>({id:'master:'+a._id,empresa:a.empresa,segundosExibicao:a.segundos_exibicao||10,images:(a.imagens||[]).map((i,n)=>({data:origin+'/api/ads/media/'+a._id+'/'+n,mime:i.mime,nome:i.nome}))}))};}
  async function impression(bingoId,id){if(!mongoose.isValidObjectId(id))return;await Advertisement.updateOne({_id:id,status:'active',data_inicio:{$lte:new Date()},data_fim:{$gt:new Date()},$or:[{targetAll:{$ne:false}},{targetIds:bingoId}]},{$inc:{impressoes:1},$set:{ultima_impressao_em:new Date()}});}
  async function webhook(id){if(!/^\d{1,30}$/.test(String(id)))return;const ad=await Advertisement.findOne({payment_id:String(id),payment_status:{$ne:'approved'}});if(ad)await sincronizarPagamentoAnuncio(ad);}
- return {feed,impression,webhook};
+ return {feed,impression,webhook,Advertisement};
 }

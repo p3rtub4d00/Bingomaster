@@ -9,6 +9,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {hash,inputBingo,licenseState,equalSecret} from './domain.js';
 import {proxyAds,sealManagementKey} from './ads-proxy.js';
+import {createNotifications} from './notifications.js';
 import {registerNetworkAds} from './network-ads.js';
 import mpOAuth from './mercadopago-oauth.cjs';
 import {createRenewals} from './renewals.js';
@@ -31,6 +32,8 @@ export function createApp({password,secret,origin,production=false}) {
  app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method) && !['/license/check','/license/renew','/license/ads','/license/ads/impression','/billing/webhook'].includes(req.path) && req.get('origin')!==origin)return res.status(403).json({error:'Origem não autorizada.'});next();});
  const auth=(req,res,next)=>{try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}};
  const networkAds=registerNetworkAds({app,auth:(req,res,next)=>auth(req,res,()=>{if(req.method!=='GET')res.once('finish',()=>{if(res.statusCode<400)Audit.create({action:'network_ads_'+req.method.toLowerCase(),details:{path:req.path}}).catch(()=>{});});next();}),Bingo,gestor,origin});
+ const notifications=createNotifications({Bingo,Payment,Advertisement:networkAds.Advertisement,secret,origin});
+ notifications.routes(app,auth);app.locals.startNotifications=()=>{notifications.tick();const timer=setInterval(()=>notifications.tick(),60000);timer.unref();return timer;};
  async function licenseAuth(req,res,next){const b=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');if(!b||!equalSecret(hash(String(req.body.key||'')),b.licenseHash))return res.status(401).json({error:'Licença inválida.'});if(licenseState(b)!=='active')return res.status(403).json({error:'Instalação indisponível.'});req.bingo=b;next();}
  app.post('/api/license/ads',licenseAuth,async(req,res)=>res.set('Cache-Control','no-store').json(await networkAds.feed(req.bingo.id)));
  app.post('/api/license/ads/impression',licenseAuth,async(req,res)=>{await networkAds.impression(req.bingo.id,req.body.adId);res.json({success:true});});
@@ -94,5 +97,5 @@ export function createApp({password,secret,origin,production=false}) {
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const {MASTER_PASSWORD,JWT_SECRET,MONGODB_URI,APP_URL,NODE_ENV}=process.env;
  if(!MASTER_PASSWORD||MASTER_PASSWORD.length<12||!JWT_SECRET||JWT_SECRET.length<32||!MONGODB_URI||!APP_URL)throw Error('Configure MASTER_PASSWORD (12+), JWT_SECRET (32+), MONGODB_URI e APP_URL.');
- await mongoose.connect(MONGODB_URI);createApp({password:MASTER_PASSWORD,secret:JWT_SECRET,origin:new URL(APP_URL).origin,production:NODE_ENV==='production'}).listen(process.env.PORT||3000);
+ await mongoose.connect(MONGODB_URI);const app=createApp({password:MASTER_PASSWORD,secret:JWT_SECRET,origin:new URL(APP_URL).origin,production:NODE_ENV==='production'});app.listen(process.env.PORT||3000);app.locals.startNotifications();
 }
