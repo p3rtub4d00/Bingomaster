@@ -15,3 +15,4 @@
 .hidden{display:none!important}
 @media(max-width:800px){.ad-hero{grid-template-columns:1fr;padding-top:38px}.screen-preview{transform:none}.steps{grid-template-columns:1fr 1fr}.plans-grid{grid-template-columns:1fr}.section-head{align-items:start;flex-direction:column}.checkout-card{grid-template-columns:1fr}.rules-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.ad-hero h1{font-size:2.6rem}.steps{grid-template-columns:1fr 1fr;padding-inline:10px}.plans-section,.checkout-section,.payment-section,.upload-section,.done-section,.rules{padding-inline:10px}#ad-form{grid-template-columns:1fr}#ad-form button{grid-column:1}.preview-grid{grid-template-columns:1fr}.screen-ad{min-height:190px}.screen-ad>i{font-size:2.5rem}}
+.network-brand-icon{width:52px;height:52px;border-radius:12px;object-fit:contain}
