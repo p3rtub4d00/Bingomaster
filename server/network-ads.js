@@ -1,3 +1,4 @@
+import pix from './mercadopago-pix.cjs';
 import mongoose from 'mongoose';
 import {licenseState} from './domain.js';
 import crypto from 'node:crypto';
@@ -64,8 +65,7 @@ export function registerNetworkAds({app,auth,Bingo,gestor,origin,fetchImpl=fetch
  async function scope(body){const targetAll=body.targetAll!==false;const targetIds=[...new Set(Array.isArray(body.targetIds)?body.targetIds:[])];if(!targetAll){if(!targetIds.length||targetIds.length>500||targetIds.some(id=>!mongoose.isValidObjectId(id))||await Bingo.countDocuments({_id:{$in:targetIds},deletedAt:null})!==targetIds.length)throw new Error('Selecione bingos válidos para a distribuição.');}return{targetAll,targetIds:targetAll?[]:targetIds};}
  function conferirRecebedor(p,c){if(c.userId&&String(p.collector_id)!==String(c.userId))throw new Error('Recebedor divergente.');}
  async function clienteMP(ad){const context=ad?await gestor.paraPagamento(ad):await gestor.paraNovaCobranca();
-  async function call(path,body){const r=await fetchImpl('https://api.mercadopago.com/v1/payments'+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+context.accessToken,'Content-Type':'application/json',...(body?{'X-Idempotency-Key':body.external_reference}: {})},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw new Error('Mercado Pago indisponível.');return r.json();}
-  return {contexto:context,contaId:context.contaId,payment:{create:({body})=>call('',body),get:({id})=>call('/'+encodeURIComponent(id))}};
+  return {contexto:context,contaId:context.contaId,payment:pix.createPixClient({context,fetchImpl})};
  }
 function sanitizeImagePayload(image) {
     if (!image || typeof image.data !== 'string') throw new Error('Imagem inválida.');
@@ -404,6 +404,7 @@ app.delete('/api/master/ads/:id', auth, async (req, res) => {
  app.get('/api/ads/media/:id/:index',async(req,res)=>{if(!mongoose.isValidObjectId(req.params.id)||!/^\d$/.test(req.params.index))return res.sendStatus(404);const ad=await Advertisement.findOne({_id:req.params.id,status:'active',data_inicio:{$lte:new Date()},data_fim:{$gt:new Date()}}).select('imagens').lean();const image=ad?.imagens?.[Number(req.params.index)];if(!image)return res.sendStatus(404);res.set('Cache-Control','no-store').type(image.mime).send(Buffer.from(image.data.split(',')[1],'base64'));});
  async function feed(bingoId){await expirarAnuncios();const ads=await Advertisement.find({status:'active',data_inicio:{$lte:new Date()},data_fim:{$gt:new Date()},'imagens.0':{$exists:true},$or:[{targetAll:{$ne:false}},{targetIds:bingoId}]}).select('empresa targetAll targetIds segundos_exibicao imagens.nome imagens.mime').sort({aprovado_em:-1}).limit(30).lean();return {success:true,portal:origin+'/anuncie',ads:ads.filter(a=>adTargetsBingo(a,bingoId)).map(a=>({id:'master:'+a._id,empresa:a.empresa,segundosExibicao:a.segundos_exibicao||10,images:(a.imagens||[]).map((i,n)=>({data:origin+'/api/ads/media/'+a._id+'/'+n,mime:i.mime,nome:i.nome}))}))};}
  async function impression(bingoId,id){if(!mongoose.isValidObjectId(id))return;await Advertisement.updateOne({_id:id,status:'active',data_inicio:{$lte:new Date()},data_fim:{$gt:new Date()},$or:[{targetAll:{$ne:false}},{targetIds:bingoId}]},{$inc:{impressoes:1},$set:{ultima_impressao_em:new Date()}});}
- async function webhook(id){if(!/^\d{1,30}$/.test(String(id)))return;const ad=await Advertisement.findOne({payment_id:String(id),payment_status:{$ne:'approved'}});if(ad)await sincronizarPagamentoAnuncio(ad);}
+ async function webhook(id){if(!pix.validId(id))return;const ad=await Advertisement.findOne({payment_id:String(id),payment_status:{$ne:'approved'}});if(ad)await sincronizarPagamentoAnuncio(ad);}
  return {feed,impression,webhook,Advertisement};
 }
+

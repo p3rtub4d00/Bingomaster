@@ -1,3 +1,4 @@
+import webhookMP from './validar-webhook-mp.cjs';
 import express from 'express';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -54,7 +55,12 @@ export function createApp({password,secret,origin,production=false}) {
   if(licenseState(bingo)==='active')return res.json({paid:true,dueDate:bingo.dueDate});
   res.json(await renewals.renew(bingo,req.body.email||bingo.billingEmail));
  });
- app.post('/api/billing/webhook',async(req,res)=>{try{const id=req.body?.data?.id||req.query['data.id'];await Promise.all([renewals.webhook(id),networkAds.webhook(id)]);res.sendStatus(200);}catch{res.sendStatus(503);}});
+ app.post('/api/billing/webhook',async(req,res)=>{try{
+  const secrets=[process.env.MERCADOPAGO_WEBHOOK_SECRET,process.env.MERCADOPAGO_OAUTH_WEBHOOK_SECRET].filter(Boolean);
+  if(!webhookMP.validarWebhookMP(req,req.body,secrets))return res.sendStatus(401);
+  if(!['payment','order','orders'].includes(req.body?.type))return res.sendStatus(200);
+  const id=req.body.data.id;await Promise.all([renewals.webhook(id),networkAds.webhook(id)]);res.sendStatus(200);
+ }catch{res.sendStatus(503);}});
  app.get('/api/oauth/mercadopago/callback',async(req,res)=>{
   res.set('Referrer-Policy','no-referrer');
   try{await gestor.concluir({state:req.query.state,code:req.query.code,sessionID:req.cookies.master_mp_nonce||'',cancelado:Boolean(req.query.error)});res.clearCookie('master_mp_nonce',{path:'/'}).redirect('/?mercadopago=conectado');}
@@ -99,3 +105,4 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  if(!MASTER_PASSWORD||MASTER_PASSWORD.length<12||!JWT_SECRET||JWT_SECRET.length<32||!MONGODB_URI||!APP_URL)throw Error('Configure MASTER_PASSWORD (12+), JWT_SECRET (32+), MONGODB_URI e APP_URL.');
  await mongoose.connect(MONGODB_URI);const app=createApp({password:MASTER_PASSWORD,secret:JWT_SECRET,origin:new URL(APP_URL).origin,production:NODE_ENV==='production'});app.listen(process.env.PORT||3000);app.locals.startNotifications();
 }
+

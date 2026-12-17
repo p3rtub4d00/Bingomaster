@@ -124,7 +124,7 @@ function criarGestorMercadoPago({ Estado, Conta, Tentativa, env = process.env, f
             const conta = await Conta.findById(id).lean();
             if (!conta?.access) throw erro('A conta deste pagamento precisa ser reconectada.', 409);
             if (new Date(conta.expira).getTime() > Date.now() + 600000) {
-                return { contaId: id, userId: id, accessToken: vault().decrypt(conta.access) };
+                return { contaId: id, userId: id, live: conta.live, accessToken: vault().decrypt(conta.access) };
             }
             if (!configuracao()) throw erro('Renovação do Mercado Pago não configurada.');
             const lease = crypto.randomUUID();
@@ -137,7 +137,7 @@ function criarGestorMercadoPago({ Estado, Conta, Tentativa, env = process.env, f
                 if (String(token.user_id) !== id) throw erro('Conta divergente na renovação.', 502);
                 const updated = await Conta.updateOne({ _id: id, lease, access: locked.access }, { $set: dadosToken(token) });
                 if (updated.matchedCount !== 1) throw erro('A conexão mudou. Tente novamente.');
-                return { contaId: id, userId: id, accessToken: token.access_token };
+                return { contaId: id, userId: id, live: token.live_mode === true, accessToken: token.access_token };
             } finally {
                 await Conta.updateOne({ _id: id, lease }, { $unset: { lease: '', leaseAte: '' } });
             }
@@ -198,3 +198,4 @@ function registrarRotasMercadoPago({ app, checkAdmin, gestor }) {
 }
 
 module.exports = { cofre, criarModelos, criarGestorMercadoPago, conferirRecebedor, registrarRotasMercadoPago };
+
