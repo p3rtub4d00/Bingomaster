@@ -25,3 +25,10 @@ Provisionamento, publicidade exclusiva do Master, recuperação de acesso de loc
 
 ## Segurança e operação
 APIs administrativas exigem sessão; mutações do navegador verificam origem. Não há senha padrão nem segredos no repositório. Licenças não retornam cadastros ou dados financeiros. Configure backup do banco antes de operar e proteja o acesso ao painel. O histórico de recebimentos é manual e não substitui conciliação bancária. Pix do Bingo permanece independente e intocado.
+
+## Demonstração e publicidade
+Cada cadastro possui ações para ativar/desativar demonstração. A alteração chega à instalação em até 60 segundos; o aviso público pode levar mais 15 segundos para atualizar. A demonstração desativa novas cobranças (inclusive anúncios) e vendas manuais; mantém consultas, recebimentos de Pix já emitidos e conclusão de rodadas anteriores. Não cria cartelas gratuitas nem modifica bots.
+
+A gestão de publicidade fica em `/publicidade.html`: selecione a instalação para gerenciar planos, aprovações, pausa/reativação, prazos e cadastros manuais. O Master faz chamadas servidor a servidor autenticadas com a licença da instalação; a chave fica criptografada no banco e não vai para o navegador. Os cadastros novos armazenam essa conexão automaticamente. Para instalações cadastradas antes da migração, `POST /api/master/bingos/:id/ads-connection` recebe `{ "key": "LICENCA_DA_INSTALACAO" }` com sessão do Master. Só a licença válida daquele cadastro é aceita. Ao rotacionar a licença atualize também a instalação.
+
+Os anúncios e as imagens continuam no banco de cada bingo; o formulário público, Pix, upload e exibição no telão permanecem na instalação. A mudança transfere a administração para o Master sem apagar ou copiar anúncios. O administrador locatário não tem acesso às APIs administrativas de publicidade. O proxy só permite rotas de anúncios, sem redirecionar ou expor credenciais. Guarde `JWT_SECRET` com o backup: ele também protege a criptografia das conexões.

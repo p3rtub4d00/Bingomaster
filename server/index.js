@@ -8,14 +8,18 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {hash,inputBingo,licenseState,equalSecret} from './domain.js';
+import {proxyAds,sealManagementKey} from './ads-proxy.js';
 import {parseDueDate} from './billing-dates.js';
-const schema=new mongoose.Schema({name:String,owner:String,phone:String,url:String,monthlyCents:Number,dueDate:Date,suspended:{type:Boolean,default:false},demoMode:{type:Boolean,default:false},temporaryUnlockUntil:Date,lastSeenAt:Date,licenseHash:{type:String,select:false},deletedAt:Date},{timestamps:true});
+const schema=new mongoose.Schema({name:String,owner:String,phone:String,url:String,monthlyCents:Number,dueDate:Date,suspended:{type:Boolean,default:false},demoMode:{type:Boolean,default:false},temporaryUnlockUntil:Date,lastSeenAt:Date,licenseHash:{type:String,select:false},managementKey:{type:String,select:false},deletedAt:Date},{timestamps:true});
 const Bingo=mongoose.model('Bingo',schema);
 const Audit=mongoose.model('Audit',new mongoose.Schema({action:String,bingoId:String,details:Object},{timestamps:true}));
 const Payment=mongoose.model('Payment',new mongoose.Schema({bingoId:String,amountCents:Number,reference:String,paidAt:Date},{timestamps:true}));
 export function createApp({password,secret,origin,production=false}) {
  const app=express(); app.set('trust proxy',1);app.disable('x-powered-by');
- app.use(helmet(),express.json({limit:'32kb'}),cookieParser());
+ app.use(helmet(),cookieParser());
+ app.use('/api/master/bingos/:id/ads',authEarly,express.json({limit:'12mb'}));
+ app.use(express.json({limit:'32kb'}));
+ function authEarly(req,res,next){try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}}
  app.use('/api',rateLimit({windowMs:60000,limit:180,standardHeaders:'draft-7',legacyHeaders:false}));
  app.use('/api',(req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.path!='/license/check' && req.get('origin')!==origin)return res.status(403).json({error:'Origem não autorizada.'});next();});
  const auth=(req,res,next)=>{try{const data=jwt.verify(req.cookies.master,secret,{algorithms:['HS256']});if(data.role!=='master')throw Error();next();}catch{res.status(401).json({error:'Entre novamente.'});}};
@@ -27,12 +31,28 @@ export function createApp({password,secret,origin,production=false}) {
  app.use('/api/master',auth);
  app.get('/api/master/bingos',async(_,res)=>{const rows=await Bingo.find({deletedAt:null}).sort({createdAt:-1}).lean();res.json(rows.map(b=>({...b,status:licenseState(b)})));});
  const audit=(action,bingoId,details={})=>Audit.create({action,bingoId,details});
- app.post('/api/master/bingos',async(req,res)=>{const data=inputBingo(req.body),key=crypto.randomBytes(32).toString('hex');const b=await Bingo.create({...data,licenseHash:hash(key)});await audit('create',b.id);res.status(201).json({id:b.id,licenseKey:key});});
+ app.post('/api/master/bingos',async(req,res)=>{const data=inputBingo(req.body),key=crypto.randomBytes(32).toString('hex');const b=await Bingo.create({...data,licenseHash:hash(key),managementKey:sealManagementKey(key,secret)});await audit('create',b.id);res.status(201).json({id:b.id,licenseKey:key});});
  app.patch('/api/master/bingos/:id',async(req,res)=>{const data=inputBingo(req.body);const b=await Bingo.findOneAndUpdate({_id:req.params.id,deletedAt:null},data,{new:true});if(!b)return res.status(404).json({error:'Bingo não encontrado.'});await audit('edit',b.id,data);res.json({ok:true});});
  app.post('/api/master/bingos/:id/action',async(req,res)=>{const b=await Bingo.findOne({_id:req.params.id,deletedAt:null});if(!b)return res.status(404).json({error:'Bingo não encontrado.'});const action=req.body.action;let licenseKey;
- switch(action){case 'demoOn':b.demoMode=true;break;case 'demoOff':b.demoMode=false;break;case 'suspend':b.suspended=true;break;case 'unlock':b.suspended=false;break;case 'temporary':b.suspended=false;b.temporaryUnlockUntil=new Date(Date.now()+86400000);break;case 'dueDate':b.dueDate=parseDueDate(req.body.dueDate);b.temporaryUnlockUntil=null;break;case 'rotate':licenseKey=crypto.randomBytes(32).toString('hex');b.licenseHash=hash(licenseKey);break;case 'archive':b.deletedAt=new Date();break;default:return res.status(400).json({error:'Ação inválida.'});}
+ switch(action){case 'demoOn':b.demoMode=true;break;case 'demoOff':b.demoMode=false;break;case 'suspend':b.suspended=true;break;case 'unlock':b.suspended=false;break;case 'temporary':b.suspended=false;b.temporaryUnlockUntil=new Date(Date.now()+86400000);break;case 'dueDate':b.dueDate=parseDueDate(req.body.dueDate);b.temporaryUnlockUntil=null;break;case 'rotate':licenseKey=crypto.randomBytes(32).toString('hex');b.licenseHash=hash(licenseKey);b.managementKey=sealManagementKey(licenseKey,secret);break;case 'archive':b.deletedAt=new Date();break;default:return res.status(400).json({error:'Ação inválida.'});}
  await b.save();await audit(action,b.id,{dueDate:b.dueDate,demoMode:b.demoMode===true});res.json({ok:true,...(licenseKey?{licenseKey}:{})});});
  app.post('/api/master/bingos/:id/payments',async(req,res)=>{if(!await Bingo.exists({_id:req.params.id,deletedAt:null}))return res.status(404).json({error:'Bingo não encontrado.'});const amountCents=Number(req.body.amountCents);if(!Number.isSafeInteger(amountCents)||amountCents<=0)return res.status(400).json({error:'Valor inválido.'});const payment=await Payment.create({bingoId:req.params.id,amountCents,reference:String(req.body.reference||'').slice(0,200),paidAt:new Date()});await audit('payment',req.params.id,{paymentId:payment.id,amountCents});res.status(201).json(payment);});
+ app.post('/api/master/bingos/:id/ads-connection',async(req,res)=>{
+  const bingo=await Bingo.findOne({_id:req.params.id,deletedAt:null}).select('+licenseHash');
+  const key=req.body?.key;
+  if(!bingo)return res.status(404).json({error:'Bingo não encontrado.'});
+  if(typeof key!=='string'||key.length<32||!equalSecret(hash(key),bingo.licenseHash))return res.status(400).json({error:'Use a licença válida desta instalação.'});
+  bingo.managementKey=sealManagementKey(key,secret);await bingo.save();await audit('ads_connection',bingo.id);res.json({ok:true});
+ });
+ app.all('/api/master/bingos/:id/ads/*path',async(req,res)=>{
+  const bingo=await Bingo.findOne({_id:req.params.id,deletedAt:null}).select('+managementKey');
+  if(!bingo)return res.status(404).json({error:'Bingo não encontrado.'});
+  const path=Array.isArray(req.params.path)?req.params.path.join('/'):String(req.params.path||'');
+  try{const result=await proxyAds({bingo,secret,method:req.method,path,body:req.body,query:req.query});
+   if(req.method!=='GET'&&result.status<400)await audit('ads_'+req.method.toLowerCase(),bingo.id,{path});
+   res.status(result.status).json(result.data);
+  }catch(error){res.status(error.statusCode||502).json({success:false,message:error.statusCode?error.message:'Não foi possível acessar a publicidade. Tente novamente.'});}
+ });
  app.get('/api/master/payments',async(_,res)=>res.json(await Payment.find().sort({createdAt:-1}).limit(200).lean()));
  app.get('/api/master/audit',async(_,res)=>res.json(await Audit.find().sort({createdAt:-1}).limit(200).lean()));
  app.use(express.static(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../public')));

@@ -1,0 +1,63 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Publicidade | Bingo Master</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/publicidade.css"><script src="/publicidade.js" defer></script></head><body><aside><div class="brand">▦ BINGO<span>MASTER</span></div><p>Gestão da sua rede</p><nav><a href="/">Bingos e licenças</a><a href="/publicidade.html">Publicidade</a><button id="ads-logout">Sair</button></nav></aside>  <main class="ads-admin" id="admin-main" tabindex="-1">
+    <header class="content-header ads-header">
+      <div><span class="ads-eyebrow">MONETIZAÇÃO</span><h1>Publicidade do Telão</h1><p>Planos, aprovação, prazos e anúncios cadastrados manualmente.</p></div>
+      <a class="ads-public-link" id="public-link" href="#" rel="noopener" target="_blank"><i class="fa-solid fa-arrow-up-right-from-square"></i> Ver página Anuncie Aqui</a>
+    </header>
+
+    <section class="card"><label>Instalação<select id="bingo-select"><option>Carregando bingos…</option></select></label><p id="ads-notice" role="status"></p></section>
+<section class="ads-kpis" id="ads-kpis">
+      <article><span>Ativos</span><strong id="kpi-active">0</strong></article>
+      <article><span>Aguardando aprovação</span><strong id="kpi-pending">0</strong></article>
+      <article><span>Expirados</span><strong id="kpi-expired">0</strong></article>
+      <article><span>Impressões</span><strong id="kpi-impressions">0</strong></article>
+    </section>
+
+    <section class="card admin-section">
+      <div class="ads-section-head">
+        <div><h2>Planos de publicidade</h2><p>Esses valores aparecem automaticamente para o anunciante e são usados para gerar o PIX.</p></div>
+        <button id="btn-new-plan" class="btn-comprar btn-destaque" type="button"><i class="fa-solid fa-plus"></i> Novo plano</button>
+      </div>
+      <div id="plans-admin-grid" class="plans-admin-grid"></div>
+      <form id="plan-form" class="plan-form hidden">
+        <input type="hidden" id="plan-id">
+        <label>Nome<input id="plan-name" required placeholder="Ex.: 30 dias"></label>
+        <label>Dias<input id="plan-days" type="number" min="1" required></label>
+        <label>Preço (R$)<input id="plan-price" type="number" min="0" step="0.01" required></label>
+        <label>Segundos/exibição<input id="plan-seconds" type="number" min="3" max="60" value="10" required></label>
+        <label>Máx. imagens<input id="plan-images" type="number" min="1" max="3" value="1" required></label>
+        <label class="switch-label"><input id="plan-active" type="checkbox" checked> Plano ativo</label>
+        <div class="plan-actions"><button class="btn-comprar btn-destaque" type="submit">Salvar plano</button><button id="btn-cancel-plan" class="btn-comprar" type="button">Cancelar</button></div>
+      </form>
+    </section>
+
+    <section class="card admin-section">
+      <div class="ads-section-head">
+        <div><h2>Cadastrar anúncio manual</h2><p>Para patrocinadores, permutas ou pagamentos feitos por fora do sistema.</p></div>
+      </div>
+      <form id="manual-form" class="manual-form">
+        <label>Empresa<input id="manual-company" required></label>
+        <label>Responsável<input id="manual-contact"></label>
+        <label>WhatsApp<input id="manual-whatsapp"></label>
+        <label>Dias no ar<input id="manual-days" type="number" min="1" value="30" required></label>
+        <label>Segundos/exibição<input id="manual-seconds" type="number" min="3" max="60" value="10" required></label>
+        <label class="manual-file">Imagem(ns)<input id="manual-images" type="file" accept="image/jpeg,image/png,image/webp" multiple required><small>Até 3 imagens, máximo 2,5 MB cada.</small></label>
+        <button class="btn-comprar btn-destaque" type="submit">Cadastrar e ativar</button>
+      </form>
+    </section>
+
+    <section class="card admin-section">
+      <div class="ads-section-head">
+        <div><h2>Anúncios</h2><p>O período pago começa somente quando você aprovar o material.</p></div>
+        <button id="btn-refresh-ads" class="btn-comprar btn-comprar-azul" type="button"><i class="fa-solid fa-rotate"></i> Atualizar</button>
+      </div>
+      <div class="ads-filter-row">
+        <button class="ads-filter active" data-filter="all">Todos</button>
+        <button class="ads-filter" data-filter="pending_approval">Aguardando</button>
+        <button class="ads-filter" data-filter="active">Ativos</button>
+        <button class="ads-filter" data-filter="paused">Pausados</button>
+        <button class="ads-filter" data-filter="expired">Expirados</button>
+      </div>
+      <div class="ads-pagination"><button id="ads-prev" class="secondary">Anterior</button><span id="ads-page"></span><button id="ads-next" class="secondary">Próxima</button></div><div id="ads-list" class="ads-list"><p>Carregando...</p></div>
+    </section>
+  </main>
+</body></html>
