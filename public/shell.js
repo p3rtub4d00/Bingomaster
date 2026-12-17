@@ -1,0 +1,9 @@
+const toggle=document.querySelector('#menu-toggle'),backdrop=document.querySelector('.menu-backdrop'),sidebar=document.querySelector('#sidebar');
+function closeMenu(){document.body.classList.remove('menu-open');backdrop.hidden=true;toggle?.setAttribute('aria-expanded','false');}
+toggle?.addEventListener('click',()=>{const open=!document.body.classList.contains('menu-open');document.body.classList.toggle('menu-open',open);backdrop.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open)sidebar.querySelector('a')?.focus();});
+backdrop?.addEventListener('click',()=>{closeMenu();toggle.focus();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('menu-open')){closeMenu();toggle.focus();}});
+function activeNav(){const view=location.pathname.includes('publicidade')?'ads':location.hash.slice(1)||'bingos';sidebar?.querySelectorAll('nav a').forEach(a=>{const active=a.dataset.view===view||(view==='ads'&&a.pathname.includes('publicidade'));a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});}
+sidebar?.querySelectorAll('nav a').forEach(a=>a.addEventListener('click',closeMenu));window.addEventListener('hashchange',activeNav);activeNav();
+let installPrompt;const install=document.querySelector('#install-app');window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;install.hidden=false;});install?.addEventListener('click',async()=>{if(!installPrompt)return;await installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;install.hidden=true;});window.addEventListener('appinstalled',()=>{install.hidden=true;installPrompt=null;});
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
