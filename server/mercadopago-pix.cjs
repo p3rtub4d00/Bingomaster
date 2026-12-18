@@ -45,7 +45,7 @@ function normalize(order,account,production){
    !order.transactions?.refunds?.length&&!order.transactions?.chargebacks?.length);
  }
  const status=approved?'approved':({canceled:'cancelled',failed:'rejected',refunded:'refunded',charged_back:'charged_back'}[order.status]||'pending');
- return {id:order.id,status,status_detail:order.status_detail,
+ return {id:order.id,status,status_detail:order.status_detail,provider_status:order.status,recipient_verified:Boolean(order.user_id&&String(order.user_id)===String(account.id)),
   external_reference:typeof order.external_reference==='string'?order.external_reference.replace(/^ad-/,'ad:'):order.external_reference,transaction_amount:order.total_amount,payment_method_id:method.id,
   currency_id:order.country_code==='BRA'?'BRL':undefined,live_mode:production===true,
   collector_id:String(account.id),date_approved:approved?order.last_updated_date:undefined,
@@ -53,9 +53,9 @@ function normalize(order,account,production){
   point_of_interaction:{transaction_data:{qr_code:method.qr_code||'',qr_code_base64:method.qr_code_base64||'',ticket_url:method.ticket_url||''}}};
 }
 function createPixClient({context,fetchImpl=globalThis.fetch,env=process.env}){
- async function call(path,body,key){
+ async function call(path,body,key,method){
   const response=await fetchImpl('https://api.mercadopago.com'+path,{
-   method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(10000),
+   method:method||(body?'POST':'GET'),redirect:'error',signal:AbortSignal.timeout(10000),
    headers:{Authorization:'Bearer '+context.accessToken,'Content-Type':'application/json',...(key?{'X-Idempotency-Key':key}:{})},
    ...(body?{body:JSON.stringify(body)}:{})});
   if(!response.ok){
@@ -108,6 +108,19 @@ function createPixClient({context,fetchImpl=globalThis.fetch,env=process.env}){
     error.orderId=createdId;throw error;
    }
    result.status='pending';return result;
+  },
+  async cancel({id,reference,amountCents}){
+   if(!isOrder(id)||!production())throw fail('A cobrança anterior precisa ser conciliada antes de alterar o valor.');
+   function verify(p){if(!p.recipient_verified||p.currency_id!=='BRL'||p.payment_method_id!=='pix'||p.external_reference!==String(reference)||cents(p.transaction_amount)!==amountCents)throw fail('Cobrança anterior divergente. Cancelamento não realizado.');}
+   const current=await readOrder(id);verify(current);
+   if(current.status==='approved'||current.status==='cancelled')return current;
+   if(!['created','action_required'].includes(current.provider_status))throw fail('A cobrança anterior está em processamento. Aguarde a confirmação antes de alterar o valor.');
+   let cancellationError;
+   try{await call('/v1/orders/'+encodeURIComponent(id)+'/cancel',undefined,createHash('sha256').update('cancel:'+id).digest('hex'),'POST');}catch(e){cancellationError=e;}
+   const updated=await readOrder(id);verify(updated);
+   if(updated.status==='approved'||updated.status==='cancelled')return updated;
+   if(cancellationError)throw cancellationError;
+   throw fail('Cancelamento do Pix anterior ainda não confirmado. Aguarde e atualize esta cobrança.');
   },
   async findByReference({reference,from}){
    if(!production())throw fail('Confirme as credenciais de produção para Orders.');

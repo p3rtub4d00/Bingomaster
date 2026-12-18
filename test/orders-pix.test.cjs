@@ -112,3 +112,14 @@ test('a non-JSON provider error remains controlled without raw body exposure',as
  const client=createPixClient({context:{accessToken:'private-token'},env,fetchImpl:async url=>url.endsWith('/users/me')?{ok:true,json:async()=>account}:{ok:false,status:502,json:async()=>{throw Error('private response');}}});
  await assert.rejects(client.create({body}),e=>e.mpHttpStatus===502&&e.mpCodes.length===0&&!e.message.includes('private response'));
 });
+
+test('cancellation checks original recipient, reference, value, method and eligible provider state before POST',async()=>{
+ for(const change of [o=>delete o.user_id,o=>o.external_reference='other',o=>o.total_amount='1.00',o=>o.transactions.payments[0].payment_method.id='visa',o=>o.status='processing']){
+  const o=sample();o.status='action_required';o.status_detail='waiting_transfer';o.transactions.payments[0].status='action_required';o.transactions.payments[0].status_detail='waiting_transfer';change(o);
+  let posts=0;const client=createPixClient({context:{accessToken:'private'},env,fetchImpl:async(url,options)=>{
+   if(options.method==='POST')posts++;
+   return{ok:true,json:async()=>url.endsWith('/users/me')?account:o};
+  }});
+  await assert.rejects(client.cancel({id,reference:'invoice',amountCents:4990}));assert.equal(posts,0);
+ }
+});

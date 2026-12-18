@@ -9,7 +9,7 @@ export function renewalDueDate(dueDate,now=new Date()){
 export function validApproval(payment,invoice,account){
  return payment.status==='approved'&&payment.currency_id==='BRL'&&payment.payment_method_id==='pix'&&payment.live_mode===true&&String(payment.id)===String(invoice.paymentId)&&payment.external_reference===String(invoice._id)&&Math.round(Number(payment.transaction_amount)*100)===invoice.amountCents&&(!account.userId||String(payment.collector_id)===account.userId);
 }
-const Invoice=mongoose.models.MasterRenewal||mongoose.model('MasterRenewal',new mongoose.Schema({bingoId:String,openKey:{type:String,index:{unique:true,partialFilterExpression:{openKey:{$type:'string'}}}},amountCents:Number,accountId:String,requestKey:String,requestRejected:Boolean,requestBody:mongoose.Schema.Types.Mixed,paymentId:{type:String,index:true},qr:String,qrImage:String,expiresAt:Date,appliedAt:Date,dueDate:Date},{timestamps:true}));
+const Invoice=mongoose.models.MasterRenewal||mongoose.model('MasterRenewal',new mongoose.Schema({bingoId:String,openKey:{type:String,index:{unique:true,partialFilterExpression:{openKey:{$type:'string'}}}},amountCents:Number,accountId:String,requestKey:String,requestRejected:Boolean,requestBody:mongoose.Schema.Types.Mixed,paymentId:{type:String,index:true},qr:String,qrImage:String,expiresAt:Date,appliedAt:Date,dueDate:Date,replacedAt:Date,replacementAmountCents:Number},{timestamps:true}));
 const failure=(message,statusCode=503)=>Object.assign(new Error(message),{statusCode});
 export function createRenewals({Bingo,Payment,Audit,gestor,origin,fetchImpl=globalThis.fetch,env=process.env}){
  const busy=new Map(),checking=new Map();
@@ -48,6 +48,24 @@ export function createRenewals({Bingo,Payment,Audit,gestor,origin,fetchImpl=glob
   });}finally{await session.endSession();}
   return Invoice.findById(invoice._id);
  }
+ async function replaceIssued(invoice,newAmount){
+  const account=await gestor.paraPagamento({mp_conta_id:invoice.accountId});
+  const client=pix.createPixClient({context:account,fetchImpl,env});
+  const payment=await client.cancel({id:invoice.paymentId,reference:String(invoice._id),amountCents:invoice.amountCents});
+  if(payment.status==='approved'){
+   const settled=await reconcile(invoice);
+   if(settled.appliedAt)return settled;
+   throw failure('O pagamento anterior está sendo conciliado. Aguarde antes de emitir outro Pix.');
+  }
+  if(payment.status!=='cancelled')throw failure('O Pix anterior precisa ser cancelado antes de emitir o novo valor.');
+  const released=await Invoice.updateOne({_id:invoice._id,paymentId:invoice.paymentId,appliedAt:null},{$unset:{openKey:1},$set:{replacedAt:new Date(),replacementAmountCents:newAmount}});
+  if(released.matchedCount!==1){
+   const current=await Invoice.findById(invoice._id);
+   if(current?.appliedAt)return current;
+   throw failure('A cobrança mudou durante a atualização. Atualize o painel.');
+  }
+  return null;
+ }
  async function check(bingoId){const now=Date.now();if((checking.get(bingoId)||0)>now)return;checking.set(bingoId,now+15000);const invoice=await Invoice.findOne({bingoId,appliedAt:null,paymentId:{$exists:true}}).sort({createdAt:-1});if(invoice)await reconcile(invoice);}
  async function renew(bingo,email){
   if(busy.has(bingo.id))return busy.get(bingo.id);
@@ -57,7 +75,21 @@ export function createRenewals({Bingo,Payment,Audit,gestor,origin,fetchImpl=glob
    let invoice=await Invoice.findOne({openKey:bingo.id});
    if(invoice&&!invoice.paymentId&&env.MERCADOPAGO_API==='orders')await recover(invoice);
    if(invoice&&!invoice.paymentId&&invoice.expiresAt<=new Date()){await Invoice.updateOne({_id:invoice._id},{$unset:{openKey:1}});invoice=null;}
-   if(invoice?.paymentId){invoice=await reconcile(invoice);if(invoice.appliedAt)return publicInvoice(invoice);if(invoice.expiresAt>new Date())return publicInvoice(invoice);await Invoice.updateOne({_id:invoice._id},{$unset:{openKey:1}});invoice=null;}
+   if(invoice?.paymentId){
+    invoice=await reconcile(invoice);if(invoice.appliedAt)return publicInvoice(invoice);
+    if(invoice.amountCents!==bingo.monthlyCents){
+     if(env.MERCADOPAGO_API!=='orders')throw failure('O Pix anterior mantém o valor original até expirar ou ser conciliado.');
+     const settled=await replaceIssued(invoice,bingo.monthlyCents);if(settled)return publicInvoice(settled);
+     invoice=null;
+    }else if(invoice.expiresAt>new Date())return publicInvoice(invoice);
+    else{await Invoice.updateOne({_id:invoice._id},{$unset:{openKey:1}});invoice=null;}
+   }
+   if(invoice&&!invoice.paymentId&&invoice.amountCents!==bingo.monthlyCents){
+    if(env.MERCADOPAGO_API!=='orders'||(invoice.requestKey&&!invoice.requestRejected))throw failure('A emissão anterior precisa ser conciliada antes de atualizar o valor.');
+    const changed=await Invoice.findOneAndUpdate({_id:invoice._id,amountCents:invoice.amountCents,paymentId:{$exists:false},...(invoice.requestKey?{requestKey:invoice.requestKey,requestRejected:true}:{requestKey:{$exists:false}})},{$set:{amountCents:bingo.monthlyCents,expiresAt:new Date(Date.now()+31*60000)},$unset:{requestKey:1,requestBody:1,requestRejected:1}},{new:true});
+    if(!changed)throw failure('A emissão mudou durante a atualização. Atualize o painel.');
+    invoice=changed;
+   }
    const account=invoice?await gestor.paraPagamento({mp_conta_id:invoice.accountId}):await gestor.paraNovaCobranca();
    if(!invoice){try{invoice=await Invoice.create({bingoId:bingo.id,openKey:bingo.id,amountCents:bingo.monthlyCents,accountId:account.contaId,expiresAt:new Date(Date.now()+31*60000)});}catch(e){if(e.code===11000)throw failure('Já existe uma emissão em andamento. Tente novamente.',409);throw e;}}
    const body={transaction_amount:invoice.amountCents/100,description:'Mensalidade BingoOn — '+bingo.name,payment_method_id:'pix',external_reference:String(invoice._id),payer:{email},...(env.MERCADOPAGO_API==='orders'?{expiration_time:'PT30M'}:{date_of_expiration:invoice.expiresAt.toISOString()}),notification_url:origin+'/api/billing/webhook'};

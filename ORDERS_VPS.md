@@ -99,7 +99,7 @@ Referências oficiais:
 ## Resultado dos testes desta entrega
 
 - BingoOn: 59 testes direcionados de Pix/OAuth/assinatura/valor/duplicidade passaram.
-- Master: 62 testes passaram, incluindo a suíte completa e os novos testes de Orders.
+- Master: 71 testes passaram, incluindo a suíte completa e os novos testes de Orders.
 - A suíte completa do BingoOn mantém 32 falhas também reproduzidas no código original;
   a comparação dos nomes das falhas não encontrou regressões introduzidas por esta migração.
 - Não houve teste com a conta Mercado Pago real do proprietário nem aplicação na VPS.
@@ -129,7 +129,16 @@ faturas antigas sem esses campos recebem uma chave nova apenas depois da busca v
 Correções do formulário após uma recusa definitiva HTTP 400 só preparam outra chave se a consulta não
 encontrou cobrança e o corpo mudou; a troca usa comparação da chave anterior no MongoDB.
 
-Não é necessário alterar .env. A suíte completa do Master passou com 62 testes; a confirmação real na VPS
+Não é necessário alterar .env. A suíte completa do Master passou com 71 testes; a confirmação real na VPS
 ainda deve ser feita com as credenciais do proprietário.
 
 Referência: https://www.mercadopago.com.br/developers/pt/reference/online-payments/checkout-api/search-order/get
+
+
+### Alteração do valor da renovação
+
+Ao gerar ou atualizar o Pix, o Master compara a cobrança aberta com a mensalidade atual do bingo. Se o Pix Orders anterior ainda estiver pendente, consulta e valida conta, referência, valor e método, solicita o cancelamento e confirma o estado remoto antes de emitir o novo valor. Se o pagamento anterior já foi aprovado, concilia o valor original uma única vez e não gera outra cobrança. Falhas ou cancelamento ainda pendente impedem uma nova emissão. O registro anterior permanece com o valor original para auditoria.
+
+Rascunhos sem emissão confirmada só mudam de valor após consulta ao provedor; requisições de resultado incerto preservam a chave e os dados originais. A liberação da licença continua dependendo da confirmação do pagamento.
+
+Validação automatizada: 71 testes aprovados. Após atualizar a VPS e reiniciar o Master, recarregue o painel e use **Gerar ou atualizar Pix**; confira o novo valor antes de pagar.
