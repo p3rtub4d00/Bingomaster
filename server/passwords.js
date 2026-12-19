@@ -4,8 +4,8 @@ const scrypt=promisify(crypto.scrypt);
 const fail=(statusCode,message)=>Object.assign(new Error(message),{statusCode});
 const hashCode=code=>crypto.createHash('sha256').update(code).digest('hex');
 export function validPassword(value,confirmation){
- if(typeof value!=='string'||value.length<15||Buffer.byteLength(value)>256||value!==confirmation||!value.trim())throw fail(400,'Use uma senha de pelo menos 15 caracteres e confirme corretamente.');
- if(/^(.)\1+$/.test(value)||/^(?:admin|password|senha|1234567890)+$/i.test(value))throw fail(400,'Escolha uma senha difícil de adivinhar.');
+ if(typeof value!=='string'||value.length<6||Buffer.byteLength(value)>256||value!==confirmation||!value.trim())throw fail(400,'Use uma senha de pelo menos 6 caracteres e confirme corretamente.');
+ if(/^(.)\1+$/.test(value)||/^(?:admin|password|senha|1234567890)+$/i.test(value)||/^(?:123456(?:7(?:8(?:9(?:0)?)?)?)?|654321|abcdef|qwerty|admin\d*|senha\d*|password\d*)$/i.test(value.trim()))throw fail(400,'Escolha uma senha difícil de adivinhar.');
 }
 async function encode(password){
  const salt=crypto.randomBytes(16).toString('hex');

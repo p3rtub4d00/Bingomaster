@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {credentialService,memoryCredentialStore,issueRecovery,consumeRecovery} from '../server/passwords.js';
+import {credentialService,memoryCredentialStore,issueRecovery,consumeRecovery,validPassword} from '../server/passwords.js';
 import {createHash} from 'node:crypto';
-const initial='Senha inicial do Master!',nova='Senha nova e longa do Master!';
+const initial='Senha inicial do Master!',nova='T9m$2Q';
 test('Master persiste credencial após recriar serviço e invalida versões antigas',async()=>{
  const store=memoryCredentialStore();const original=credentialService({bootstrap:initial,store});
  const version=await original.authenticate(initial);assert.ok(version);
@@ -24,4 +24,10 @@ test('código só funciona para a instalação correta, expira, é revogado ou u
  assert.equal(await consumeRecovery({Bingo,id,key,code:a.code,now:()=>1000+15*60000}),false);
  const b=await issueRecovery({Bingo,id,now});assert.equal(await consumeRecovery({Bingo,id,key,code:a.code,now}),false);
  assert.equal(await consumeRecovery({Bingo,id,key,code:b.code,now}),true);assert.equal(await consumeRecovery({Bingo,id,key,code:b.code,now}),false);
+});
+
+test('limite mínimo de seis caracteres e bloqueio de senhas triviais',()=>{
+ assert.doesNotThrow(()=>validPassword('T9m$2Q','T9m$2Q'));
+ for(const p of ['T9m$2','aaaaaa','123456','654321','admin123','qwerty','senha123'])assert.throws(()=>validPassword(p,p),{statusCode:400});
+ assert.throws(()=>validPassword('T9m$2Q','T9m$2Z'),{statusCode:400});
 });
