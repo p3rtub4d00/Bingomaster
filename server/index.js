@@ -14,8 +14,9 @@ import {createNotifications} from './notifications.js';
 import {registerNetworkAds} from './network-ads.js';
 import mpOAuth from './mercadopago-oauth.cjs';
 import {createRenewals} from './renewals.js';
+import {referralSimulationEnabled,setReferralSimulation} from './referral-simulation.js';
 import {parseDueDate} from './billing-dates.js';
-const schema=new mongoose.Schema({name:String,owner:String,phone:String,billingEmail:String,url:String,monthlyCents:Number,dueDate:Date,suspended:{type:Boolean,default:false},demoMode:{type:Boolean,default:false},temporaryUnlockUntil:Date,lastSeenAt:Date,licenseHash:{type:String,select:false},managementKey:{type:String,select:false},deletedAt:Date},{timestamps:true});
+const schema=new mongoose.Schema({name:String,owner:String,phone:String,billingEmail:String,url:String,monthlyCents:Number,dueDate:Date,suspended:{type:Boolean,default:false},demoMode:{type:Boolean,default:false},referralSimulation:{type:Boolean,default:false},temporaryUnlockUntil:Date,lastSeenAt:Date,licenseHash:{type:String,select:false},managementKey:{type:String,select:false},deletedAt:Date},{timestamps:true});
 const Bingo=mongoose.model('Bingo',schema);
 const Audit=mongoose.model('Audit',new mongoose.Schema({action:String,bingoId:String,details:Object},{timestamps:true}));
 const Payment=mongoose.model('Payment',new mongoose.Schema({bingoId:String,amountCents:Number,reference:String,paidAt:Date},{timestamps:true}));
@@ -47,7 +48,7 @@ export function createApp({password,secret,origin,production=false}) {
   const b=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');
   if(!b||!equalSecret(hash(String(req.body.key||'')),b.licenseHash))return res.status(401).json({error:'Licença inválida.'});
   await renewals.check(b.id).catch(()=>{});await Bingo.updateOne({_id:b.id},{$set:{lastSeenAt:new Date()}});
-  const current=await Bingo.findById(b.id);res.json({id:current.id,status:licenseState(current),dueDate:current.dueDate,demoMode:current.demoMode===true});
+  const current=await Bingo.findById(b.id);res.json({id:current.id,status:licenseState(current),dueDate:current.dueDate,demoMode:current.demoMode===true,referralSimulation:referralSimulationEnabled(current)});
  });
  app.post('/api/license/renew',async(req,res)=>{
   const bingo=await Bingo.findOne({_id:mongoose.isValidObjectId(req.body.id)?req.body.id:null,deletedAt:null}).select('+licenseHash');
@@ -75,8 +76,8 @@ export function createApp({password,secret,origin,production=false}) {
  app.post('/api/master/bingos',async(req,res)=>{const data=inputBingo(req.body),key=crypto.randomBytes(32).toString('hex');const b=await Bingo.create({...data,licenseHash:hash(key),managementKey:sealManagementKey(key,secret)});await audit('create',b.id);res.status(201).json({id:b.id,licenseKey:key});});
  app.patch('/api/master/bingos/:id',async(req,res)=>{const data=inputBingo(req.body);const b=await Bingo.findOneAndUpdate({_id:req.params.id,deletedAt:null},data,{new:true});if(!b)return res.status(404).json({error:'Bingo não encontrado.'});await audit('edit',b.id,data);res.json({ok:true});});
  app.post('/api/master/bingos/:id/action',async(req,res)=>{const b=await Bingo.findOne({_id:req.params.id,deletedAt:null});if(!b)return res.status(404).json({error:'Bingo não encontrado.'});const action=req.body.action;let licenseKey;
- switch(action){case 'demoOn':b.demoMode=true;break;case 'demoOff':b.demoMode=false;break;case 'suspend':b.suspended=true;break;case 'unlock':b.suspended=false;break;case 'temporary':b.suspended=false;b.temporaryUnlockUntil=new Date(Date.now()+86400000);break;case 'dueDate':b.dueDate=parseDueDate(req.body.dueDate);b.temporaryUnlockUntil=null;break;case 'rotate':licenseKey=crypto.randomBytes(32).toString('hex');b.licenseHash=hash(licenseKey);b.managementKey=sealManagementKey(licenseKey,secret);break;case 'archive':b.deletedAt=new Date();break;default:return res.status(400).json({error:'Ação inválida.'});}
- await b.save();await audit(action,b.id,{dueDate:b.dueDate,demoMode:b.demoMode===true});res.json({ok:true,...(licenseKey?{licenseKey}:{})});});
+ switch(action){case 'referralSimulationOn':case 'referralSimulationOff':setReferralSimulation(b,action);break;case 'demoOn':b.demoMode=true;break;case 'demoOff':b.demoMode=false;break;case 'suspend':b.suspended=true;break;case 'unlock':b.suspended=false;break;case 'temporary':b.suspended=false;b.temporaryUnlockUntil=new Date(Date.now()+86400000);break;case 'dueDate':b.dueDate=parseDueDate(req.body.dueDate);b.temporaryUnlockUntil=null;break;case 'rotate':licenseKey=crypto.randomBytes(32).toString('hex');b.licenseHash=hash(licenseKey);b.managementKey=sealManagementKey(licenseKey,secret);break;case 'archive':b.deletedAt=new Date();break;default:return res.status(400).json({error:'Ação inválida.'});}
+ await b.save();await audit(action,b.id,{dueDate:b.dueDate,demoMode:b.demoMode===true,referralSimulation:referralSimulationEnabled(b)});res.json({ok:true,...(licenseKey?{licenseKey}:{})});});
  app.post('/api/master/bingos/:id/payments',async(req,res)=>{if(!await Bingo.exists({_id:req.params.id,deletedAt:null}))return res.status(404).json({error:'Bingo não encontrado.'});const amountCents=Number(req.body.amountCents);if(!Number.isSafeInteger(amountCents)||amountCents<=0)return res.status(400).json({error:'Valor inválido.'});const payment=await Payment.create({bingoId:req.params.id,amountCents,reference:String(req.body.reference||'').slice(0,200),paidAt:new Date()});await audit('payment',req.params.id,{paymentId:payment.id,amountCents});res.status(201).json(payment);});
  app.post('/api/master/bingos/:id/ads-connection',async(req,res)=>{
   const bingo=await Bingo.findOne({_id:req.params.id,deletedAt:null}).select('+licenseHash');
