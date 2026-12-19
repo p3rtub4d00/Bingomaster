@@ -87,6 +87,16 @@ document.addEventListener('DOMContentLoaded',()=>{
       </article>`
     }).join('')||'<p class="empty-ads">Nenhum anúncio neste filtro.</p>';
 
+    // The paginated list intentionally omits image bytes. Fetch only the first preview per visible card.
+    adsList.querySelectorAll('.ad-admin-card').forEach((card,index)=>{
+      const ad=shown[index],thumb=card.querySelector('.ad-thumb');
+      if(!ad?.imagens?.length||thumb.querySelector('img'))return;
+      api('/admin/ads/'+ad._id+'/images').then(result=>{
+        const item=result.images?.[0];
+        if(!card.isConnected||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(item?.data||''))return;
+        const image=document.createElement('img');image.src=item.data;image.alt='Imagem do anúncio';thumb.replaceChildren(image);
+      }).catch(()=>{});
+    });
     adsList.querySelectorAll('[data-whatsapp]').forEach(b=>b.onclick=()=>shareWhatsApp(b.dataset.whatsapp));
     adsList.querySelectorAll('[data-targets]').forEach(b=>b.onclick=()=>editTargets(b.dataset.targets));
     adsList.querySelectorAll('[data-preview]').forEach(b=>b.onclick=()=>previewAd(b.dataset.preview));
@@ -124,7 +134,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   document.querySelectorAll('.ads-filter').forEach(b=>b.onclick=()=>{document.querySelectorAll('.ads-filter').forEach(x=>x.classList.remove('active'));b.classList.add('active');filter=b.dataset.filter;renderAds()});
   document.getElementById('btn-refresh-ads').onclick=loadAds;
 
-  function fileData(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve({nome:file.name,data:r.result});r.onerror=reject;r.readAsDataURL(file)})}
+  function fileData(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve({nome:file.name,data:r.result});r.onerror=()=>reject(new Error('Não foi possível ler a imagem. Selecione o arquivo novamente.'));r.onabort=()=>reject(new Error('Leitura da imagem cancelada.'));r.readAsDataURL(file)})}
   document.getElementById('manual-form').onsubmit=async e=>{
     e.preventDefault();
     const files=[...document.getElementById('manual-images').files].slice(0,3);
@@ -141,7 +151,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         images,...coveragePayload('manual-targets')
       })});
       e.target.reset();document.getElementById('manual-days').value=30;document.getElementById('manual-seconds').value=10;await loadAds();alert('Anúncio cadastrado e ativado.');
-    }catch(err){alert(err.message)}
+    }catch(err){alert(err?.message||'Não foi possível cadastrar o anúncio. Atualize a lista antes de tentar novamente.')}
   };
 
   document.getElementById('ads-prev').onclick=()=>{if(page>1){page--;loadAds().catch(e=>notice.textContent=e.message);}};
